@@ -1,4 +1,4 @@
-import Config
+from ..legacy import config_legacy as Config
 import copy
 
 class ProfileManager:

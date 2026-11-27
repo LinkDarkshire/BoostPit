@@ -10,9 +10,9 @@ import requests
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QProgressBar, QMessageBox
 from PySide6.QtCore import Signal, QObject, Qt
 
-from Constants import APP_VERSION 
-from Config import is_packaged
-import Util
+from ..legacy.constants_legacy import APP_VERSION
+from ..legacy.config_legacy import is_packaged
+from ..legacy import util as Util
 
 class UpdaterSignals(QObject):
     """Defines signals for communicating from the worker thread to the GUI."""
@@ -200,7 +200,7 @@ rm -rf "{self.temp_dir}"
         Extracts an archive to a destination path and handles nested folders.
         (Copied from Util to avoid circular import)
         """
-        from Util import find_assets_dir # Local import
+        from ..legacy.util import find_assets_dir # Local import
         print(f"Starting extraction of '{os.path.basename(archive_path)}' to '{dest_path}'")
         
         if clean_destination:

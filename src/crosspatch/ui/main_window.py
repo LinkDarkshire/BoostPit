@@ -18,19 +18,19 @@ from PySide6.QtWidgets import (
 from PySide6.QtGui import QIcon, QAction, QFont, QDrag, QPixmap, QPainter, QColor, QDesktopServices, QImage, QDropEvent, QShortcut, QKeySequence, QMouseEvent
 from PySide6.QtCore import Qt, QMimeData, QPoint, Signal, QObject, QUrl, QSize, QThread, QTimer, QRunnable, QThreadPool, QEvent
 
-from Credits import CreditsWindow
-from ModUpdatePrompt import ModUpdatePromptWindow
-from DownloadManager import DownloadManager
-from ConflictDialog import ConflictDialog
-from FileSelectDialog import FileSelectDialog
-from OneClickInstallDialog import OneClickInstallDialog
-from EditMod import EditModWindow
-from ModConfigDialog import ModConfigDialog
-from ProfileManager import ProfileManager
-import Config
-import Util
-from Constants import APP_TITLE, APP_VERSION
-import PakInspector
+from .dialogs.credits import CreditsWindow
+from .dialogs.mod_update_prompt import ModUpdatePromptWindow
+from ..legacy.download_manager import DownloadManager
+from .dialogs.conflict import ConflictDialog
+from .dialogs.file_select import FileSelectDialog
+from .dialogs.one_click_install import OneClickInstallDialog
+from .dialogs.edit_mod import EditModWindow
+from .dialogs.mod_config import ModConfigDialog
+from ..core.profiles import ProfileManager
+from ..legacy import config_legacy as Config
+from ..legacy import util as Util
+from ..legacy.constants_legacy import APP_TITLE, APP_VERSION
+from ..core import pak_inspector as PakInspector
 
 class WorkerSignals(QObject):
     """Defines signals available from a running worker thread."""
@@ -525,7 +525,7 @@ class CrossPatchWindow(QMainWindow):
     def open_ignored_conflicts(self):
         try:
             # Local import to avoid circular imports during module load
-            from IgnoredConflictsDialog import IgnoredConflictsDialog
+            from .dialogs.ignored_conflicts import IgnoredConflictsDialog
             dialog = IgnoredConflictsDialog(self)
             dialog.exec()
         except Exception as e:

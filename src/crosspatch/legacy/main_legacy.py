@@ -4,16 +4,19 @@ import sys
 import os
 
 from PySide6.QtWidgets import QApplication
-from CrossPatch import CrossPatchWindow
-import Util
-import Config # This will now set up config paths on import
-import PakInspector
+from ..ui.main_window import CrossPatchWindow
+from . import util as Util
+from . import config_legacy as Config # This will now set up config paths on import
+from ..core import pak_inspector as PakInspector
 import webbrowser
 import subprocess
 import platform
 
 SINGLE_INSTANCE_PORT = 38471 # A random, hopefully unused port
-if __name__ == "__main__":
+
+
+def main() -> None:
+    """Start the legacy v1.1.5 application (single-instance check, window, event loop)."""
     # Try to bind to a port to enforce a single instance
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -38,12 +41,7 @@ if __name__ == "__main__":
     Config.register_url_protocol()
 
     app = QApplication(sys.argv)
-    # Apply a dark theme
-    try:
-        import qdarktheme
-        app.setStyleSheet(qdarktheme.load_stylesheet("dark"))
-    except ImportError:
-        print("qdarktheme not found. Using default system theme.")
+    # qdarktheme was removed (ADR-005); the default Qt style is used until ui/theme.py exists.
 
     # --- Ensure .NET 8 runtime is available for the pak parser ---
     def _has_dotnet_8():

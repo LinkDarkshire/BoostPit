@@ -234,8 +234,7 @@ def register_url_protocol():
         if is_packaged(): # Packaged app
             command = f'"{sys.executable}" "%1"'
         else: # Development (running with python.exe)
-            script_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'src', 'Main.py'))
-            command = f'"{sys.executable}" "{script_path}" "%1"'
+            command = f'"{sys.executable}" -m crosspatch "%1"'
 
         # Registry path
         key_path = r"Software\Classes\crosspatch"

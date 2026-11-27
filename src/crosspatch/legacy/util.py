@@ -13,10 +13,10 @@ import threading
 from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox, QDialog, QLabel, QVBoxLayout, QProgressBar
 
-from Constants import UPDATE_URL, APP_VERSION, STEAM_APP_ID
-from Constants import BROWSER_USER_AGENT # Import the new constant
-from Config import CONFIG_DIR, is_packaged 
-import PakInspector
+from .constants_legacy import UPDATE_URL, APP_VERSION, STEAM_APP_ID
+from .constants_legacy import BROWSER_USER_AGENT # Import the new constant
+from .config_legacy import CONFIG_DIR, is_packaged
+from ..core import pak_inspector as PakInspector
 
 # File storing user-suppressed conflict reminders. Keys are tuples stored as
 # { "mod": <mod_folder>, "provider": <provider_mod_folder> }
@@ -91,6 +91,14 @@ def find_assets_dir(max_up_levels=4, verbose=False):
     This is a robust method to handle different execution contexts like running
     from source, or as a packaged application (Nuitka, PyInstaller).
     """
+    # Preferred location: the assets directory shipped inside the crosspatch package.
+    try:
+        from importlib.resources import files
+        package_assets = str(files("crosspatch").joinpath("assets"))
+        if os.path.isdir(package_assets):
+            return package_assets
+    except (ModuleNotFoundError, TypeError, OSError):
+        pass
     candidates = []
 
     if is_packaged():
@@ -436,7 +444,7 @@ def check_for_updates_pyside(parent_window):
             parent_window.update_check_finished.emit(remote_version, remote_info)
 
 def show_update_prompt_pyside(parent, remote_version, remote_info):
-    from Updater import Updater # Local import to avoid circular dependency
+    from ..updater.windows_updater import Updater # Local import to avoid circular dependency
     reply = QMessageBox.question(
         parent,
         "Update Available",
@@ -524,7 +532,7 @@ def discover_mod_configuration(mod_path):
         A dictionary representing the configuration, or None.
         Example: {'Models': {'Bass_AI': {'name': 'Bass AI', 'desc': '...'}, ...}}
     """
-    from ModConfigDialog import read_desc_ini # Local import
+    from ..ui.dialogs.mod_config import read_desc_ini # Local import
     discovered_config = {}
 
     if not os.path.isdir(mod_path):
@@ -726,7 +734,7 @@ def launch_game():
 
 def _ensure_ue4ss_installed(cfg, root_window):
     # Local import to break circular dependency. Use direct import as the script is run from within src.
-    from DownloadManager import DownloadManager
+    from .download_manager import DownloadManager
     """Checks if UE4SS is installed and installs it if not."""
     win64_path = os.path.join(cfg["game_root"], "UNION", "Binaries", "Win64")
     ue4ss_folder = os.path.join(win64_path, "ue4ss")
@@ -1009,7 +1017,7 @@ def start_background_parse(parent, mod_path, mod_name, cfg, profile_data):
                     active_paks = get_active_pak_files(mod_path, mod_info, profile_data)
                     conflicts = check_mod_conflicts(mod_name, mod_info, cfg, profile_data, active_paks)
                     if conflicts:
-                        from ConflictDialog import ConflictDialog
+                        from ..ui.dialogs.conflict import ConflictDialog
                         dialog = ConflictDialog(parent, mod_name, conflicts)
                         if dialog.exec():
                             action = dialog.get_action()
@@ -1059,7 +1067,7 @@ def enable_mods_from_priority(priority_list, enabled_mods_dict, cfg, root_window
     Iterates through the master priority list and enables mods that are marked as enabled,
     assigning them a priority based on their position in the list.
     """
-    from PakBatchProcessor import PakBatchProcessor
+    from .pak_batch_processor import PakBatchProcessor
 
     # Create lists to track pak mods and other mods separately
     pak_mods_to_process = []

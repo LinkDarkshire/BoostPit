@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
 )
 from PySide6.QtCore import Qt, QSize
 from PySide6.QtGui import QFont
-from Util import add_ignored_conflict
+from ...legacy.util import add_ignored_conflict
 
 
 class ConflictDialog(QDialog):

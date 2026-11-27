@@ -3,7 +3,7 @@ from PySide6.QtCore import Qt, Signal, QObject
 import threading
 import queue
 import time
-import PakInspector
+from ..core import pak_inspector as PakInspector
 
 class ParseSignals(QObject):
     """Signals for communicating parse progress to the UI."""

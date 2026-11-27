@@ -3,7 +3,7 @@ from PySide6.QtWidgets import (
     QPushButton, QMessageBox, QHBoxLayout, QLabel
 )
 from PySide6.QtCore import Qt
-from Util import load_ignored_conflicts, save_ignored_conflicts
+from ...legacy.util import load_ignored_conflicts, save_ignored_conflicts
 
 
 class IgnoredConflictsDialog(QDialog):

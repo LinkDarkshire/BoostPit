@@ -9,9 +9,9 @@ import json
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QProgressBar, QMessageBox
 from PySide6.QtCore import Signal, QObject, Qt, QTimer
 
-import Util
-from Constants import APP_VERSION, BROWSER_USER_AGENT
-import PakInspector
+from . import util as Util
+from .constants_legacy import APP_VERSION, BROWSER_USER_AGENT
+from ..core import pak_inspector as PakInspector
 
 # --- Handle optional archive dependencies ---
 try:

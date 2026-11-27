@@ -7,8 +7,8 @@ import re
 import threading 
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QProgressBar
 from PySide6.QtCore import Qt, Signal, QObject
-import PakInspector
-from ConflictDialog import ConflictDialog
+from ..core import pak_inspector as PakInspector
+from ..ui.dialogs.conflict import ConflictDialog
 
 class BatchProcessSignals(QObject):
     """Signals for batch processing operations."""
@@ -188,7 +188,7 @@ class PakBatchProcessor:
 
     def _copy_mod_files(self, source_path: str, target_path: str, mod_name: str) -> None:
         """Copy mod files from source to target, respecting file-based configurations."""
-        import Util # Local import to avoid circular dependency issues
+        from . import util as Util # Local import to avoid circular dependency issues
 
         file_config = Util.discover_mod_configuration(source_path)
 
@@ -267,7 +267,7 @@ class PakBatchProcessor:
         Checks a single mod for conflicts against all other enabled mods in the list.
         This is a simplified version of Util.check_mod_conflicts, adapted for the batch processor.
         """
-        import Util  # Local import
+        from . import util as Util  # Local import
         conflicts = {}
         mods_folder = self.cfg["mods_folder"]
 

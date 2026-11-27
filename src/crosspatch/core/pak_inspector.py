@@ -5,7 +5,8 @@ from typing import Dict, Optional, List
 
 
 def _possible_parser_paths() -> List[str]:
-    base = os.path.dirname(os.path.dirname(__file__))
+    # Repository root (src/crosspatch/core/pak_inspector.py -> three levels up from the package dir).
+    base = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     return [
         os.path.join(base, "tools", "CrossPatchParser", "bin", "Release", "net8.0", "publish", "CrossPatchParser.exe"),
         os.path.join(base, "tools", "CrossPatchParser", "bin", "Release", "net8.0", "CrossPatchParser.exe"),
