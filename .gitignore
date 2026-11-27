@@ -189,3 +189,7 @@ mod_manager_config.json
 mods/
 # Release/check tooling
 .venv-check/
+
+# .NET build output (CrossPatchParser)
+tools/CrossPatchParser/bin/
+tools/CrossPatchParser/obj/
