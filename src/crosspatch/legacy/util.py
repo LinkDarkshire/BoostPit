@@ -19,6 +19,7 @@ from .config_legacy import CONFIG_DIR, is_packaged
 from pathlib import Path
 from ..core import modinfo as ModInfoCore
 from ..core import pak_inspector as PakInspector
+from ..gamebanana.oneclick import parse_gb_page_url
 
 # File storing user-suppressed conflict reminders. Keys are tuples stored as
 # { "mod": <mod_folder>, "provider": <provider_mod_folder> }
@@ -149,26 +150,13 @@ def center_window_pyside(window):
     window_geometry.moveCenter(center_point)
     window.move(window_geometry.topLeft())
 
-def get_gb_item_details_from_url(url):
-    """
-    Extracts the item type (e.g., 'mods', 'sounds') and ID from a GameBanana URL.
-    Returns a tuple (item_type, item_id) or (None, None).
-    """
-    valid_types = ["mods", "wips", "sounds", "sprays", "maps", "guis", "tools"]
-    parts = url.split('/')
-    
-    for i, part in enumerate(parts):
-        if part in valid_types:
-            if i + 1 < len(parts) and parts[i+1].isdigit():
-                return (part, parts[i+1]) # Returns plural form, e.g. ('sounds', '82487')
-
-    return (None, None)
-
 def get_gb_page_url_from_item_data(item_data):
     """Constructs a full GameBanana page URL from item data."""
     profile_url = item_data.get('_sProfileUrl')
     if profile_url:
-        return f"https://gamebanana.com/{profile_url}"
+        if profile_url.startswith(("https://", "http://")):
+            return profile_url
+        return f"https://gamebanana.com/{profile_url.lstrip('/')}"
     
     item_type = item_data.get('_sModelName', '').lower()
     item_id = item_data.get('_idRow')
@@ -234,7 +222,7 @@ def _gb_request(url, params=None, referer=None, timeout=10):
 
 def get_gb_item_name_from_url(url):
     """Convenience function to get an item's name directly from its page URL."""
-    item_type, item_id = get_gb_item_details_from_url(url)
+    item_type, item_id = parse_gb_page_url(url) or (None, None)
     if not item_type or not item_id:
         raise ValueError("Could not extract valid item details from the URL.")
     return get_gb_item_name(item_type, item_id)
@@ -243,7 +231,7 @@ def get_gb_item_data_from_url(url):
     """
     Fetches the full item data (including name and files) from the GameBanana API.
     """
-    item_type, item_id = get_gb_item_details_from_url(url)
+    item_type, item_id = parse_gb_page_url(url) or (None, None)
     if not item_type or not item_id:
         raise ValueError("Could not extract a valid item type and ID from the URL.")
 
@@ -293,7 +281,7 @@ def get_gb_mod_version(mod_page_url):
         ValueError: If the URL is invalid or details cannot be extracted.
         requests.RequestException: If there's a network-related error.
     """
-    item_type, item_id = get_gb_item_details_from_url(mod_page_url)
+    item_type, item_id = parse_gb_page_url(mod_page_url) or (None, None)
     if not item_type or not item_id:
         raise ValueError("Could not extract valid item details from the URL.")
 
