@@ -16,6 +16,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox, QDialog, QLabel, QVBoxL
 from .constants_legacy import UPDATE_URL, APP_VERSION, STEAM_APP_ID
 from .constants_legacy import BROWSER_USER_AGENT # Import the new constant
 from .config_legacy import CONFIG_DIR, is_packaged
+from pathlib import Path
+from ..core import modinfo as ModInfoCore
 from ..core import pak_inspector as PakInspector
 
 # File storing user-suppressed conflict reminders. Keys are tuples stored as
@@ -99,6 +101,7 @@ def find_assets_dir(max_up_levels=4, verbose=False):
             return package_assets
     except (ModuleNotFoundError, TypeError, OSError):
         pass
+
     candidates = []
 
     if is_packaged():
@@ -483,44 +486,25 @@ def list_mod_folders(path):
 
 
 def read_mod_info(mod_path):
+    """Return mod info as a v1.1.5-style dict (adapter around core.modinfo)."""
     info_file = os.path.join(mod_path, "info.json")
+    mtime = None
     if os.path.exists(info_file):
         try:
             mtime = os.path.getmtime(info_file)
-            cached = _READ_MOD_INFO_CACHE.get(info_file)
-            if cached and cached[0] == mtime:
-                return cached[1]
+        except OSError:
+            mtime = None
+        cached = _READ_MOD_INFO_CACHE.get(info_file)
+        if mtime is not None and cached and cached[0] == mtime:
+            return cached[1]
 
-            with open(info_file, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            _READ_MOD_INFO_CACHE[info_file] = (mtime, data)
-            return data
-        except Exception:
-            # If info.json is corrupt, treat it as if it doesn't exist
-            # and remove any stale cache entry
-            _READ_MOD_INFO_CACHE.pop(info_file, None)
-            pass
-
-    # info.json does not exist or is corrupt. Auto-detect type and return a default dict.
-    # The calling function will be responsible for saving it.
-    mod_name = os.path.basename(mod_path)
-    detected_type = "pak"  # Default type
-
-    # Auto-detection logic
-    logic_mods_path = os.path.join(mod_path, "LogicMods")
-    script_path = os.path.join(mod_path, "Scripts")
-    if os.path.isdir(logic_mods_path):
-        detected_type = "ue4ss-logic"
-    elif os.path.isdir(script_path):
-        detected_type = "ue4ss-script"
-
-    print(f"Auto-detected '{mod_name}' as type: {detected_type}")
-    return {
-        "name": mod_name,
-        "version": "1.0",
-        "author": "Unknown",
-        "mod_type": detected_type
-    }
+    info = ModInfoCore.read_mod_info(Path(mod_path))
+    data = ModInfoCore.to_legacy_dict(info)
+    if mtime is not None and info.valid:
+        _READ_MOD_INFO_CACHE[info_file] = (mtime, data)
+    else:
+        _READ_MOD_INFO_CACHE.pop(info_file, None)
+    return data
 
 def discover_mod_configuration(mod_path):
     """
