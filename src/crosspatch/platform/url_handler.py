@@ -8,10 +8,11 @@ import importlib
 import io
 import logging
 import os
+import secrets
 import shutil
+import stat
 import subprocess
 import sys
-import tempfile
 from collections.abc import Sequence
 from enum import StrEnum
 from pathlib import Path, PureWindowsPath
@@ -28,6 +29,9 @@ MIME_TYPE = f"x-scheme-handler/{SCHEME}"
 ENV_DISABLE = "CROSSPATCH_NO_URL_HANDLER"
 _XDG_TIMEOUT = 5
 _ICON_SOURCE = Path(__file__).resolve().parent.parent / "assets" / "logo" / "crosspatch-mark.svg"
+_MAX_TEXT_BYTES = 1024 * 1024
+_MAX_ICON_BYTES = 64 * 1024
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _WIN_KEY_PATH = r"Software\Classes\crosspatch"
 
 
@@ -65,6 +69,32 @@ def _system(system: str | None) -> str:
     return "windows" if sys.platform == "win32" else sys.platform
 
 
+def _appimage_is_plausible(appimage: str) -> bool:
+    """
+    Function: _appimage_is_plausible
+    Description: Checks that an inherited APPIMAGE value really belongs to this process:
+        absolute existing file, absolute APPDIR, and sys.executable located below APPDIR.
+
+    Args:
+        appimage (str): Value of the APPIMAGE environment variable.
+
+    Returns:
+        bool: True when the value may be used as launch path.
+    """
+    appdir = os.environ.get("APPDIR", "")
+    if not Path(appimage).is_absolute() or not appdir or not Path(appdir).is_absolute():
+        return False
+    try:
+        if not Path(appimage).is_file():
+            return False
+        resolved_appdir = Path(appdir).resolve()
+        if resolved_appdir == Path(resolved_appdir.anchor):
+            return False
+        return Path(sys.executable).resolve().is_relative_to(resolved_appdir)
+    except (OSError, RuntimeError):
+        return False
+
+
 def current_launch_argv() -> list[str]:
     """
     Function: current_launch_argv
@@ -74,12 +104,18 @@ def current_launch_argv() -> list[str]:
         None
 
     Returns:
-        list[str]: [$APPIMAGE] (only if absolute), [sys.executable] when frozen, otherwise
-            [sys.executable, "-m", "crosspatch"].
+        list[str]: [$APPIMAGE] (only if plausible, see _appimage_is_plausible), [sys.executable]
+            when frozen, otherwise [sys.executable, "-m", "crosspatch"].
     """
     appimage = os.environ.get("APPIMAGE")
-    if appimage and (Path(appimage).is_absolute() or PureWindowsPath(appimage).is_absolute()):
-        return [appimage]
+    if appimage:
+        if sys.platform == "win32":
+            if Path(appimage).is_absolute() or PureWindowsPath(appimage).is_absolute():
+                return [appimage]
+        elif _appimage_is_plausible(appimage):
+            return [appimage]
+        else:
+            logger.warning("Ignoring implausible APPIMAGE value; using the interpreter path")
     if getattr(sys, "frozen", False):
         return [sys.executable]
     return [sys.executable, "-m", "crosspatch"]
@@ -168,7 +204,11 @@ def _atomic_write(path: Path, content: str | bytes) -> None:
     """
     Function: _atomic_write
     Description: Writes a file atomically through a unique temporary sibling
-        created with mkstemp; the temporary file is removed on failure.
+        created with O_EXCL (retrying on name collisions); the data is fsynced before
+        os.replace. The mode of an existing destination is preserved
+        (group/other write bits cleared), new files get
+        0o666 & ~umask applied by the kernel (the process umask is never changed).
+        The temporary file is removed on failure.
 
     Args:
         path (Path): Destination.
@@ -176,13 +216,42 @@ def _atomic_write(path: Path, content: str | bytes) -> None:
 
     Returns:
         None
+
+    Raises:
+        OSError: If the file cannot be written or replaced.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     data = content.encode("utf-8") if isinstance(content, str) else content
-    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix="." + path.name + ".")
+    mode: int | None = None
+    if os.name != "nt":
+        with contextlib.suppress(OSError):
+            mode = stat.S_IMODE(path.stat().st_mode) & ~0o022
+    # Create the temporary file ourselves with 0o666 so the kernel applies the umask;
+    # the process umask is never modified (thread safe).
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = -1
+    tmp_name = ""
+    for _ in range(100):
+        tmp_name = str(path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp")
+        try:
+            fd = os.open(tmp_name, flags, 0o666)
+            break
+        except FileExistsError:
+            continue
+    if fd < 0:
+        raise FileExistsError(f"Could not create a unique temporary file next to {path}")
     try:
-        with os.fdopen(fd, "wb") as handle:
+        try:
+            handle = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
             handle.write(data)
+            handle.flush()
+            if mode is not None:
+                os.fchmod(handle.fileno(), mode)
+            os.fsync(handle.fileno())
         os.replace(tmp_name, path)  # noqa: PTH105
     except BaseException:
         with contextlib.suppress(OSError):
@@ -204,10 +273,56 @@ def _has_control_chars(argv: Sequence[str]) -> bool:
     return any(ord(ch) < 0x20 or ord(ch) == 0x7F for arg in argv for ch in arg)
 
 
+def _read_limited(
+    path: Path, limit: int, *, follow: bool = True, head: int | None = None
+) -> bytes | None:
+    """
+    Function: _read_limited
+    Description: Reads at most a bounded number of bytes from a regular file. The
+        file type and size are checked on the open handle (fstat); O_NONBLOCK keeps
+        FIFOs from blocking.
+
+    Args:
+        path (Path): File to read.
+        limit (int): Maximum allowed file size in bytes.
+        follow (bool): If False, symlinks are refused (O_NOFOLLOW). Defaults to True.
+        head (int | None): If set, only this many leading bytes are read.
+
+    Returns:
+        bytes | None: Content, or None when missing, not a regular file, too large
+            or unreadable.
+    """
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    if not follow:
+        flags |= getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        chunks: list[bytes] = []
+        remaining = info.st_size if head is None else min(head, info.st_size)
+        while remaining > 0:
+            chunk = os.read(fd, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
 def _read_text(path: Path) -> str | None:
     """
     Function: _read_text
-    Description: Reads a UTF-8 file, returning None when missing or unreadable.
+    Description: Reads a UTF-8 file (regular files up to 1 MiB only), returning
+        None when missing, unsuitable or unreadable.
 
     Args:
         path (Path): File to read.
@@ -215,9 +330,12 @@ def _read_text(path: Path) -> str | None:
     Returns:
         str | None: Content or None.
     """
+    data = _read_limited(path, _MAX_TEXT_BYTES)
+    if data is None:
+        return None
     try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
         return None
 
 
@@ -284,9 +402,12 @@ def _mimeapps_default(path: Path) -> str | None:
         str | None: Configured value or None.
     """
     parser = _new_parser()
+    text = _read_text(path)
+    if text is None:
+        return None
     try:
-        parser.read(path, encoding="utf-8")
-    except (OSError, configparser.Error, UnicodeDecodeError):
+        parser.read_string(text)
+    except configparser.Error:
         return None
     return parser.get("Default Applications", MIME_TYPE, fallback=None)
 
@@ -321,18 +442,85 @@ def _update_mimeapps(path: Path) -> bool:
     """
     parser = _new_parser()
     try:
-        if path.exists():
-            parser.read(path, encoding="utf-8")
+        resolved = path.resolve()
+        if resolved.exists():
+            text = _read_text(resolved)
+            if text is None:
+                logger.warning("mimeapps.list is not a readable regular file; not touching it")
+                return False
+            parser.read_string(text)
         if not parser.has_section("Default Applications"):
             parser.add_section("Default Applications")
         parser.set("Default Applications", MIME_TYPE, DESKTOP_FILE_NAME)
         buffer = io.StringIO()
         parser.write(buffer, space_around_delimiters=False)
-        _atomic_write(path.resolve(), buffer.getvalue())
-    except (OSError, configparser.Error, UnicodeDecodeError) as exc:
+        _atomic_write(resolved, buffer.getvalue())
+    except (OSError, RuntimeError, configparser.Error, UnicodeDecodeError) as exc:
         logger.warning("Could not update mimeapps.list: %s", exc)
         return False
     return True
+
+
+def _icon_matches(icon: Path, source: bytes) -> bool:
+    """
+    Function: _icon_matches
+    Description: Compares an installed icon with the expected bytes without reading
+        symlinks, non-regular files, files above 64 KiB or whose size differs.
+
+    Args:
+        icon (Path): Installed icon location.
+        source (bytes): Expected icon content.
+
+    Returns:
+        bool: True when the icon is a regular file with identical content.
+    """
+    try:
+        info = icon.lstat()
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_size != len(source)
+            or info.st_size > _MAX_ICON_BYTES
+        ):
+            return False
+        return _read_limited(icon, _MAX_ICON_BYTES, follow=False) == source
+    except OSError:
+        return False
+
+
+def _remove_legacy_icon(data_home: Path) -> bool:
+    """
+    Function: _remove_legacy_icon
+    Description: Removes the 256x256 PNG icon written by earlier registrations, which
+        would shadow the scalable SVG. Only that single file is removed: a symlink is
+        unlinked itself (never followed); a regular file only when it is at most 1 MiB
+        and starts with the PNG signature.
+
+    Args:
+        data_home (Path): XDG data home directory.
+
+    Returns:
+        bool: True when a file was removed.
+    """
+    legacy = data_home / "icons" / "hicolor" / "256x256" / "apps" / "crosspatch.png"
+    try:
+        info = legacy.lstat()
+    except OSError:
+        return False
+    try:
+        if stat.S_ISLNK(info.st_mode):
+            legacy.unlink()
+            return True
+        head = None
+        if stat.S_ISREG(info.st_mode) and info.st_size <= _MAX_TEXT_BYTES:
+            head = _read_limited(legacy, _MAX_TEXT_BYTES, follow=False, head=len(_PNG_SIGNATURE))
+        if head != _PNG_SIGNATURE:
+            logger.debug("Leaving legacy icon in place (not a small PNG file)")
+            return False
+        legacy.unlink()
+        return True
+    except OSError as exc:
+        logger.warning("Could not remove legacy icon: %s", exc)
+    return False
 
 
 def _register_linux() -> RegistrationStatus:
@@ -364,13 +552,15 @@ def _register_linux() -> RegistrationStatus:
 
     icon = data_home / "icons" / "hicolor" / "scalable" / "apps" / "crosspatch.svg"
     try:
-        if _ICON_SOURCE.is_file() and (
-            not icon.is_file() or icon.read_bytes() != _ICON_SOURCE.read_bytes()
-        ):
-            _atomic_write(icon, _ICON_SOURCE.read_bytes())
-            changed = True
+        if _ICON_SOURCE.is_file():
+            source = _ICON_SOURCE.read_bytes()
+            if not _icon_matches(icon, source):
+                _atomic_write(icon, source)
+                changed = True
     except OSError as exc:
         logger.warning("Could not install icon: %s", exc)
+    if _remove_legacy_icon(data_home):
+        changed = True
 
     xdg_mime = shutil.which("xdg-mime", path=clean_subprocess_env().get("PATH"))
     mimeapps = config_home / "mimeapps.list"
