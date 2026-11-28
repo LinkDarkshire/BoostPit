@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from crosspatch.errors import ModInfoError
+from crosspatch.gamebanana.models import GBItemDetail
 
 logger = logging.getLogger(__name__)
 
@@ -407,20 +408,31 @@ def _model_to_item_type(model_name: Any) -> str | None:
     return model_name.removesuffix("Category")
 
 
-def category_from_gb(item: Mapping[str, Any]) -> ModCategory | None:
+def category_from_gb(item: GBItemDetail | Mapping[str, Any]) -> ModCategory | None:
     """
     Function: category_from_gb
-    Description: Builds a category from a GameBanana item (ProfilePage or list
-        record, raw API mapping). Typed against Mapping until GBItemDetail
-        exists (T-009).
+    Description: Builds a category from a parsed GameBanana item detail or,
+        for compatibility, from a raw API mapping.
 
     Args:
-        item (Mapping[str, Any]): Raw item with _aCategory/_aSuperCategory and
-            optionally _sModelName.
+        item (GBItemDetail | Mapping[str, Any]): Parsed detail, or a raw item
+            with _aCategory/_aSuperCategory and optionally _sModelName.
 
     Returns:
         ModCategory | None: The category, or None if the item has none.
     """
+    if isinstance(item, GBItemDetail):
+        if item.category is None:
+            return None
+        sup = item.super_category
+        return ModCategory(
+            id=item.category.id,
+            name=item.category.name,
+            root_id=sup.id if sup else None,
+            root_name=sup.name if sup else None,
+            item_type=item.item_type or "Mod",
+            source="gamebanana",
+        )
     cat = item.get("_aCategory")
     if not isinstance(cat, Mapping):
         return None
