@@ -193,3 +193,13 @@ mods/
 # .NET build output (CrossPatchParser)
 tools/CrossPatchParser/bin/
 tools/CrossPatchParser/obj/
+
+# Local-only: not needed to build CrossPatch (kept out of the repository)
+/tests/
+/scripts/
+/docs/
+/.claude/
+/CLAUDE.md
+/kanban/
+# Third-party binaries you can obtain yourself (e.g. UnRAR from rarlab.com)
+/src/crosspatch/assets/UnRAR.exe
