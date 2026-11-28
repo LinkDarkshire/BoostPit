@@ -1073,6 +1073,9 @@ def extract_archive(archive_path, dest_path, progress_signal=None, clean_destina
     """
     Extracts an archive to a destination path and handles nested folders.
 
+    Delegates to crosspatch.core.archive (safe extraction, T-006). The signature is
+    kept for the legacy callers.
+
     Args:
         archive_path (str): The path to the archive file.
         dest_path (str): The destination directory for extraction.
@@ -1080,58 +1083,32 @@ def extract_archive(archive_path, dest_path, progress_signal=None, clean_destina
         clean_destination (bool): If True, the destination directory will be removed before extraction.
         finished_signal (Signal, optional): A PySide6 signal to emit when extraction is complete.
     """
-    print(f"Starting extraction of '{os.path.basename(archive_path)}' to '{dest_path}'")
-    
-    if clean_destination:
-        if os.path.isdir(dest_path):
-            print(f"Destination '{dest_path}' exists. Removing for clean extraction.")
-            shutil.rmtree(dest_path)
-    os.makedirs(dest_path, exist_ok=True)
+    from pathlib import Path
+    from ..core import archive as _archive
 
-    archive_format = os.path.splitext(archive_path)[1].lower()
-    print(f"Detected archive format: {archive_format}")
+    archive = Path(archive_path)
+    dest = Path(dest_path)
+    print(f"Starting extraction of '{archive.name}' to '{dest}'")
 
+    if clean_destination and dest.is_dir():
+        shutil.rmtree(dest)
     if progress_signal: progress_signal.emit("Extracting...")
 
-    if archive_format == '.zip':
-        print("Using zipfile to extract.")
-        with zipfile.ZipFile(archive_path, 'r') as z_ref:
-            z_ref.extractall(dest_path)
-    elif archive_format == '.7z' and PY7ZR_SUPPORT:
-        print("Using py7zr to extract.")
-        with py7zr.SevenZipFile(archive_path, 'r') as z_ref:
-            z_ref.extractall(path=dest_path)
-    elif archive_format == '.rar' and UNRAR_SUPPORT:
-        print("Using unrar to extract.")
-        # Check for a bundled unrar executable in the assets folder first
-        assets_dir = find_assets_dir()
-        unrar_tool_name = "UnRAR.exe" if platform.system() == "Windows" else "unrar"
-        bundled_tool_path = os.path.join(assets_dir, unrar_tool_name)
-
-        if os.path.exists(bundled_tool_path):
-            print(f"Found bundled unrar tool at: {bundled_tool_path}")
-            rarfile.UNRAR_TOOL = bundled_tool_path
-        else:
-            # Fallback to default behavior (searching PATH for 'unrar')
-            rarfile.UNRAR_TOOL = "unrar"
-
-        with rarfile.RarFile(archive_path) as rf:
-            rf.extractall(path=dest_path)
+    if dest.is_dir() and any(dest.iterdir()):
+        # Merge into an existing, non-empty folder: extract to a sibling folder first.
+        import tempfile
+        staging = Path(tempfile.mkdtemp(prefix=f".{dest.name}.extract-", dir=dest.parent))
+        try:
+            _archive.safe_extract(archive, staging)
+            _archive.flatten_single_root(staging)
+            # copytree copies the mode of the staging folder onto dest: keep dest's own mode
+            os.chmod(staging, os.stat(dest).st_mode & 0o7777)
+            shutil.copytree(staging, dest, dirs_exist_ok=True)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
     else:
-        raise NotImplementedError(f"Unsupported archive format: {archive_format}. Please install the required library if available.")
+        _archive.safe_extract(archive, dest)
+        _archive.flatten_single_root(dest)
 
-    print("Initial extraction complete.")
-
-    # --- Handle archives with a single nested folder ---
-    print("Checking for nested folder structure...")
-    items = os.listdir(dest_path)
-    if len(items) == 1 and os.path.isdir(os.path.join(dest_path, items[0])):
-        print("Single nested folder detected. Correcting structure...")
-        nested_folder_path = os.path.join(dest_path, items[0])
-        for item_name in os.listdir(nested_folder_path):
-            shutil.move(os.path.join(nested_folder_path, item_name), dest_path)
-        os.rmdir(nested_folder_path)
-        print(f"Corrected nested folder structure for '{os.path.basename(dest_path)}'.")
-    
     if finished_signal:
         finished_signal.emit()
