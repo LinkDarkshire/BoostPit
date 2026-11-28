@@ -1,5 +1,4 @@
 import threading
-import socket
 import sys
 import os
 
@@ -8,39 +7,33 @@ from ..ui.main_window import CrossPatchWindow
 from . import util as Util
 from . import config_legacy as Config # This will now set up config paths on import
 from ..core import pak_inspector as PakInspector
+from ..platform.single_instance import SingleInstance
 import webbrowser
 import subprocess
 import platform
 
-SINGLE_INSTANCE_PORT = 38471 # A random, hopefully unused port
-
 
 def main() -> None:
     """Start the legacy v1.1.5 application (single-instance check, window, event loop)."""
-    # Try to bind to a port to enforce a single instance
-    try:
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.bind(("127.0.0.1", SINGLE_INSTANCE_PORT))
-    except OSError:
-        # Port is already in use, another instance is running.
-        # Send the command-line argument to the running instance.
-        if len(sys.argv) > 1:
-            try:
-                client_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                client_sock.connect(("127.0.0.1", SINGLE_INSTANCE_PORT))
-                # Send the URL argument
-                client_sock.sendall(sys.argv[1].encode('utf-8'))
-                client_sock.close()
-                print("Sent URL to running instance.")
-            except Exception as e:
-                print(f"Could not send URL to running instance: {e}")
-        # Exit this new instance
+    # Single instance via a per-user local socket (ADR-010); no TCP port is opened.
+    app = QApplication(sys.argv)
+    instance = SingleInstance()
+    if not instance.start_primary():
+        # Another instance is running: forward the URL (or ask it to raise its window).
+        url_arg = sys.argv[1] if len(sys.argv) > 1 else ""
+        if not instance.send_to_primary(f"OPEN {url_arg}" if url_arg else ""):
+            from PySide6.QtWidgets import QMessageBox
+
+            QMessageBox.warning(
+                None,
+                "CrossPatch",
+                "CrossPatch is already running but could not be reached.\n"
+                "The link was not forwarded. Please close the other instance and try again.",
+            )
         sys.exit(0)
 
     # This is the primary instance.
     Config.register_url_protocol()
-
-    app = QApplication(sys.argv)
     # qdarktheme was removed (ADR-005); the default Qt style is used until ui/theme.py exists.
 
     # --- Ensure .NET 8 runtime is available for the pak parser ---
@@ -95,7 +88,18 @@ def main() -> None:
         print(".NET 8 runtime not detected; exiting.")
         sys.exit(1)
 
-    window = CrossPatchWindow(instance_socket=sock)
+    window = CrossPatchWindow()
+
+    def _on_instance_message(url: str) -> None:
+        """Handle a forwarded URL, or raise the window when the message is empty."""
+        if url:
+            window.protocol_url_received.emit(url)
+        else:
+            window.showNormal()
+            window.raise_()
+            window.activateWindow()
+
+    instance.message_received.connect(_on_instance_message)
 
     # Handle initial command-line argument if app was launched with one
     if len(sys.argv) > 1:
