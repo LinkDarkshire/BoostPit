@@ -27,7 +27,7 @@ SCHEME = "crosspatch"
 MIME_TYPE = f"x-scheme-handler/{SCHEME}"
 ENV_DISABLE = "CROSSPATCH_NO_URL_HANDLER"
 _XDG_TIMEOUT = 5
-_ICON_SOURCE = Path(__file__).resolve().parent.parent / "assets" / "CrossP.png"
+_ICON_SOURCE = Path(__file__).resolve().parent.parent / "assets" / "logo" / "crosspatch-mark.svg"
 _WIN_KEY_PATH = r"Software\Classes\crosspatch"
 
 
@@ -362,7 +362,7 @@ def _register_linux() -> RegistrationStatus:
         _atomic_write(desktop, expected)
         changed = True
 
-    icon = data_home / "icons" / "hicolor" / "256x256" / "apps" / "crosspatch.png"
+    icon = data_home / "icons" / "hicolor" / "scalable" / "apps" / "crosspatch.svg"
     try:
         if _ICON_SOURCE.is_file() and (
             not icon.is_file() or icon.read_bytes() != _ICON_SOURCE.read_bytes()

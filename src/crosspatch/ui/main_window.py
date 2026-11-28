@@ -268,7 +268,7 @@ class CrossPatchWindow(QMainWindow):
 
         # --- Window Setup ---
         self.setWindowTitle(APP_TITLE)
-        self.setWindowIcon(QIcon(os.path.join(self.assets_path, 'CrossP.ico')))
+        self.setWindowIcon(QIcon(os.path.join(self.assets_path, 'logo', 'crosspatch-mark.svg')))
 
         # Restore window size and position
         geometry = self.cfg.get("window_geometry")
