@@ -422,19 +422,44 @@ def is_newer_version(local, remote):
     return rv > lv
 
 def check_for_updates_pyside(parent_window):
-    print("Checking for updates...")
-    remote_info = fetch_remote_version()
-    if not remote_info:
+    """Check for a newer release (hardened client) and notify the window via signal."""
+    from ..updater import app_update  # Local import to keep module import cheap
+    from .config_legacy import load_config
+    if not app_update.updates_enabled(load_config()):
+        print("App update check is disabled.")
         return
-
-    remote_version = remote_info.get("tag_name")
-    if remote_version and is_newer_version(APP_VERSION, remote_version):
-        print(f"CrossPatch {APP_VERSION} is outdated, Latest Version is {remote_version}")
-        # The parent window must have a signal to handle this from a non-GUI thread.
-        if hasattr(parent_window, 'update_check_finished'):
-            parent_window.update_check_finished.emit(remote_version, remote_info)
+    print("Checking for updates...")
+    release = app_update.check_latest_release()
+    if release is None:
+        return
+    remote_info = {"tag_name": release.version, "html_url": release.url}
+    if platform.system() == "Windows":
+        # The Windows updater needs the asset list of the release.
+        remote_info = fetch_remote_version() or remote_info
+    print(f"CrossPatch {APP_VERSION} is outdated, Latest Version is {release.version}")
+    # The parent window must have a signal to handle this from a non-GUI thread.
+    if hasattr(parent_window, 'update_check_finished'):
+        parent_window.update_check_finished.emit(release.version, remote_info)
 
 def show_update_prompt_pyside(parent, remote_version, remote_info):
+    """Show the update notice; only Windows may offer the in-app updater."""
+    from ..constants import RELEASES_URL
+    if platform.system() != "Windows":
+        box = QMessageBox(parent)
+        box.setWindowTitle("Update Available")
+        box.setText(
+            f"A new version of CrossPatch is available!\n\n"
+            f"  Your Version: {APP_VERSION}\n"
+            f"  Latest Version: {remote_version}"
+        )
+        open_btn = box.addButton("Open release page", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Close)
+        box.exec()
+        if box.clickedButton() is open_btn:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+            QDesktopServices.openUrl(QUrl(RELEASES_URL))
+        return
     from ..updater.windows_updater import Updater # Local import to avoid circular dependency
     reply = QMessageBox.question(
         parent,

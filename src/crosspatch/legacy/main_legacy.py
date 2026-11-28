@@ -107,10 +107,11 @@ def main() -> None:
         window.handle_protocol_url(url)
 
     # Start the thread that checks for app updates, unless disabled by an environment variable.
-    if os.environ.get("CROSSPATCH_DISABLE_UPDATES") != "1":
+    from ..updater.app_update import updates_enabled
+    if updates_enabled(Config.load_config()):
         threading.Thread(target=lambda: Util.check_for_updates_pyside(window), daemon=True).start()
     else:
-        print("Auto-updater is disabled via CROSSPATCH_DISABLE_UPDATES environment variable.")
+        print("Auto-updater is disabled (check_app_updates setting or CROSSPATCH_DISABLE_UPDATES).")
 
     window.show()
     sys.exit(app.exec())
