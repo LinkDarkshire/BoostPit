@@ -193,6 +193,8 @@ mods/
 # .NET build output (CrossPatchParser)
 tools/CrossPatchParser/bin/
 tools/CrossPatchParser/obj/
+tools/CrossPatchParser.Tests/bin/
+tools/CrossPatchParser.Tests/obj/
 
 # Local-only: not needed to build CrossPatch (kept out of the repository)
 /tests/

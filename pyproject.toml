@@ -109,7 +109,9 @@ markers = [
 [tool.coverage.run]
 omit = [
   "src/crosspatch/legacy/*",
-  "src/crosspatch/ui/*",
+  "src/crosspatch/ui/main_window.py",
+  "src/crosspatch/ui/dialogs/*",
+  "src/crosspatch/ui/qml_app.py",
   "src/crosspatch/updater/windows_updater.py",
   "src/crosspatch/core/profiles.py",
   "src/crosspatch/__main__.py",
