@@ -205,3 +205,8 @@ tools/CrossPatchParser/obj/
 # Third-party binaries you can obtain yourself (e.g. UnRAR from rarlab.com)
 /src/crosspatch/assets/UnRAR.exe
 /tools/spikes/
+
+# Third-party artifacts fetched at build time (ADR-030, T-061)
+/src/crosspatch/assets/fonts/
+/build/
+.part-*

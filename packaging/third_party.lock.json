@@ -1,0 +1,121 @@
+{
+  "schema_version": 1,
+  "artifacts": [
+    {
+      "name": "Exo2-SemiBold",
+      "version": "2.0 (git 182060c)",
+      "url": "https://raw.githubusercontent.com/NDISCOVER/Exo-2.0/182060cd38adf3cde0d22add3f8009d30bd48cde/fonts/ttf/Exo2-SemiBold.ttf",
+      "sha256": "20a233e8c4b109c1203d9de6b126afff8b383eff0ccbc2bcfd7f5fde48b917f7",
+      "license": "OFL-1.1",
+      "dest": "src/crosspatch/assets/fonts/Exo2-SemiBold.ttf",
+      "platforms": [
+        "linux",
+        "windows"
+      ]
+    },
+    {
+      "name": "Exo2-SemiBoldItalic",
+      "version": "2.0 (git 182060c)",
+      "url": "https://raw.githubusercontent.com/NDISCOVER/Exo-2.0/182060cd38adf3cde0d22add3f8009d30bd48cde/fonts/ttf/Exo2-SemiBoldItalic.ttf",
+      "sha256": "c7b90c521361924b374a58bb380952f8e07ea12f44344c7c890fbf365f6630bf",
+      "license": "OFL-1.1",
+      "dest": "src/crosspatch/assets/fonts/Exo2-SemiBoldItalic.ttf",
+      "platforms": [
+        "linux",
+        "windows"
+      ]
+    },
+    {
+      "name": "Exo2-Bold",
+      "version": "2.0 (git 182060c)",
+      "url": "https://raw.githubusercontent.com/NDISCOVER/Exo-2.0/182060cd38adf3cde0d22add3f8009d30bd48cde/fonts/ttf/Exo2-Bold.ttf",
+      "sha256": "0bae8c900d1c84abfb5264c6867ec2113fd0507680861f79b206093ebe0ce374",
+      "license": "OFL-1.1",
+      "dest": "src/crosspatch/assets/fonts/Exo2-Bold.ttf",
+      "platforms": [
+        "linux",
+        "windows"
+      ]
+    },
+    {
+      "name": "Exo2-BoldItalic",
+      "version": "2.0 (git 182060c)",
+      "url": "https://raw.githubusercontent.com/NDISCOVER/Exo-2.0/182060cd38adf3cde0d22add3f8009d30bd48cde/fonts/ttf/Exo2-BoldItalic.ttf",
+      "sha256": "c9012e198f9c568fc5997e0e4368c2d20b5d18ae33f770f9c14fbd60667936f7",
+      "license": "OFL-1.1",
+      "dest": "src/crosspatch/assets/fonts/Exo2-BoldItalic.ttf",
+      "platforms": [
+        "linux",
+        "windows"
+      ]
+    },
+    {
+      "name": "OFL-Exo2",
+      "version": "2.0 (git 182060c)",
+      "url": "https://raw.githubusercontent.com/NDISCOVER/Exo-2.0/182060cd38adf3cde0d22add3f8009d30bd48cde/OFL.txt",
+      "sha256": "cecc43de8bf5449d88fb03a6d33b0b569df304545d3b57760863e833a6434d45",
+      "license": "OFL-1.1",
+      "dest": "src/crosspatch/assets/fonts/OFL-Exo2.txt",
+      "platforms": [
+        "linux",
+        "windows"
+      ]
+    },
+    {
+      "name": "Inter-Regular",
+      "version": "4.1",
+      "url": "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip",
+      "sha256": "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e",
+      "license": "OFL-1.1",
+      "dest": "src/crosspatch/assets/fonts/Inter-Regular.ttf",
+      "platforms": [
+        "linux",
+        "windows"
+      ],
+      "member": "extras/ttf/Inter-Regular.ttf",
+      "member_sha256": "40d692fce188e4471e2b3cba937be967878f631ad3ebbbdcd587687c7ebe0c82"
+    },
+    {
+      "name": "Inter-Medium",
+      "version": "4.1",
+      "url": "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip",
+      "sha256": "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e",
+      "license": "OFL-1.1",
+      "dest": "src/crosspatch/assets/fonts/Inter-Medium.ttf",
+      "platforms": [
+        "linux",
+        "windows"
+      ],
+      "member": "extras/ttf/Inter-Medium.ttf",
+      "member_sha256": "97ad806f526e41546d46365bb3a393145f75b7b1568913db74549ad8b8dba872"
+    },
+    {
+      "name": "Inter-SemiBold",
+      "version": "4.1",
+      "url": "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip",
+      "sha256": "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e",
+      "license": "OFL-1.1",
+      "dest": "src/crosspatch/assets/fonts/Inter-SemiBold.ttf",
+      "platforms": [
+        "linux",
+        "windows"
+      ],
+      "member": "extras/ttf/Inter-SemiBold.ttf",
+      "member_sha256": "78a843fade9d4612a5567302fb595b56976eb5fcebf4fea5a5912d638bafcde3"
+    },
+    {
+      "name": "OFL-Inter",
+      "version": "4.1",
+      "url": "https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip",
+      "sha256": "9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e",
+      "license": "OFL-1.1",
+      "dest": "src/crosspatch/assets/fonts/OFL-Inter.txt",
+      "platforms": [
+        "linux",
+        "windows"
+      ],
+      "member": "LICENSE.txt",
+      "member_sha256": "262481e844521b326f5ecd053e59b98c8b2da78c8ee1bdbb6e8174305e54935a"
+    }
+  ]
+}
