@@ -203,3 +203,4 @@ tools/CrossPatchParser/obj/
 /kanban/
 # Third-party binaries you can obtain yourself (e.g. UnRAR from rarlab.com)
 /src/crosspatch/assets/UnRAR.exe
+/tools/spikes/
