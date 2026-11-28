@@ -56,7 +56,6 @@ exclude = [
   "src/crosspatch/ui/dialogs/*",
   "src/crosspatch/updater/windows_updater.py",
   "src/crosspatch/core/profiles.py",
-  "src/crosspatch/core/pak_inspector.py",
 ]
 
 [tool.ruff.lint]
@@ -76,7 +75,6 @@ convention = "google"
 "src/crosspatch/ui/dialogs/**" = ["ALL"]
 "src/crosspatch/updater/windows_updater.py" = ["ALL"]
 "src/crosspatch/core/profiles.py" = ["ALL"]
-"src/crosspatch/core/pak_inspector.py" = ["ALL"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -91,7 +89,6 @@ module = [
   "crosspatch.ui.dialogs.*",
   "crosspatch.updater.windows_updater",
   "crosspatch.core.profiles",
-  "crosspatch.core.pak_inspector",
   "py7zr.*",
   "rarfile.*",
   "keyring.*",
@@ -115,7 +112,6 @@ omit = [
   "src/crosspatch/ui/*",
   "src/crosspatch/updater/windows_updater.py",
   "src/crosspatch/core/profiles.py",
-  "src/crosspatch/core/pak_inspector.py",
   "src/crosspatch/__main__.py",
   "src/crosspatch/app.py",
 ]

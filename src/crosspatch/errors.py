@@ -311,3 +311,15 @@ class SecretStoreError(CrossPatchError):
     Attributes:
         user_hint (str | None): Inherited, see CrossPatchError.
     """
+
+
+class ParserError(CrossPatchError):
+    """
+    Class: ParserError
+    Description: The external pak parser failed fatally (start failure, exit code 1,
+        timeout, oversized or invalid output). Partially unreadable archives are
+        not an error, they are reported in the parse report.
+
+    Attributes:
+        user_hint (str | None): Inherited, see CrossPatchError.
+    """

@@ -773,6 +773,23 @@ def get_active_pak_files(mod_path, mod_info, profile_data):
     return active_paks
 
 
+class ConflictMap(dict):
+    """Conflict dict (game file -> providers) that also carries `unchecked`:
+    mod name -> reasons why the mod could not be checked (never "conflict-free")."""
+
+    def __init__(self):
+        super().__init__()
+        self.unchecked = {}
+
+
+def _unchecked_reasons(pak_data):
+    """Return reasons why stored pak_data cannot be used for conflict checks, or ()."""
+    report = PakInspector.pak_data_to_report(pak_data)
+    if report is None:
+        return ("not analysed",)
+    return PakInspector.check_conflicts({"x": report}).unchecked.get("x", ())
+
+
 def check_mod_conflicts(mod_name, mod_info, cfg, profile_data, active_paks=None):
     """
     Check for file conflicts between a mod being enabled and other enabled mods.
@@ -784,7 +801,7 @@ def check_mod_conflicts(mod_name, mod_info, cfg, profile_data, active_paks=None)
     Returns a dict mapping game file paths to a list of strings describing which
     mods/pak provide that file.
     """
-    conflicts = {}
+    conflicts = ConflictMap()
     mods_folder = cfg["mods_folder"]
     # Get all enabled mods EXCEPT the one we are currently checking.
     other_enabled_mods = [m for m in profile_data.get("mod_priority", [])
@@ -792,6 +809,9 @@ def check_mod_conflicts(mod_name, mod_info, cfg, profile_data, active_paks=None)
 
 
     # If this mod has no pak metadata, nothing to compare
+    reasons = _unchecked_reasons(mod_info.get("pak_data"))
+    if reasons:
+        conflicts.unchecked[mod_name] = reasons
     if not mod_info.get("pak_data"):
         return conflicts
 
@@ -811,6 +831,9 @@ def check_mod_conflicts(mod_name, mod_info, cfg, profile_data, active_paks=None)
     for other in other_enabled_mods:
         other_path = os.path.join(mods_folder, other)
         other_info = read_mod_info(other_path)
+        other_reasons = _unchecked_reasons(other_info.get("pak_data"))
+        if other_reasons:
+            conflicts.unchecked[other] = other_reasons
         if not other_info.get("pak_data"):
             continue
 
@@ -962,9 +985,10 @@ def start_background_parse(parent, mod_path, mod_name, cfg, profile_data):
                         info = json.load(f)
                 else:
                     info = {}
-                info["pak_data"] = pak
-                with open(info_path, "w", encoding="utf-8") as f:
-                    json.dump(info, f, indent=2)
+                if pak.get("schema_version") == 2:
+                    info["pak_data"] = pak
+                    with open(info_path, "w", encoding="utf-8") as f:
+                        json.dump(info, f, indent=2)
                 # Update cache
                 try:
                     mtime = os.path.getmtime(info_path)
@@ -988,6 +1012,11 @@ def start_background_parse(parent, mod_path, mod_name, cfg, profile_data):
                     mod_info = read_mod_info(mod_path)
                     active_paks = get_active_pak_files(mod_path, mod_info, profile_data)
                     conflicts = check_mod_conflicts(mod_name, mod_info, cfg, profile_data, active_paks)
+                    if conflicts.unchecked:
+                        print(f"Warning: conflict check incomplete (UNCHECKED): {conflicts.unchecked}")
+                    status_hint = PakInspector.conflict_analysis_hint()
+                    if status_hint:
+                        print(f"Warning: {status_hint}")
                     if conflicts:
                         from ..ui.dialogs.conflict import ConflictDialog
                         dialog = ConflictDialog(parent, mod_name, conflicts)
