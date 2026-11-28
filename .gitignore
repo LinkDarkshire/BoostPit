@@ -210,3 +210,6 @@ tools/CrossPatchParser/obj/
 /src/crosspatch/assets/fonts/
 /build/
 .part-*
+
+# Local test data (credentials, sample mods) - never commit
+/testdaten/
