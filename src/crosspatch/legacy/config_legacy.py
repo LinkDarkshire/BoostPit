@@ -4,8 +4,13 @@ import json
 import sys
 import ctypes
 import re
+from pathlib import Path
 if platform.system() == "Windows": import winreg
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+
+from .. import config as _config
+from ..errors import ConfigError
+from ..paths import resolve_app_paths
 
 def is_packaged():
     """Checks if the application is running as a packaged executable."""
@@ -13,22 +18,11 @@ def is_packaged():
 
 
 def get_config_dir():
-    """
-    Determines the appropriate directory for configuration files.
-    If CROSSPATCH_PORTABLE=1 is set, it uses the current working directory.
-    Otherwise, it uses platform-specific app data locations.
-    """
-    if os.environ.get("CROSSPATCH_PORTABLE") == "1":
-        return os.getcwd()
-
-    if platform.system() == "Windows":
-        return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "CrossPatch")
-    else: # Linux and other UNIX-like systems
-        return os.path.join(os.path.expanduser("~"), ".config", "CrossPatch")
+    """Returns the configuration directory (delegates to crosspatch.paths; creates nothing)."""
+    return str(resolve_app_paths().config_dir)
 
 CONFIG_DIR = get_config_dir()
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
-os.makedirs(CONFIG_DIR, exist_ok=True)
 
 def default_mods_folder():
     """Determines the default mods folder path based on operating mode."""
@@ -165,51 +159,41 @@ def _find_game_in_steam_libraries(steam_path, app_id="2486820"):
     return "" # Return empty if not found
 
 def load_config():
-    """Loads the configuration from disk, creating a default one only if it doesn't exist."""
-    if os.path.exists(CONFIG_FILE):
-        try:
-            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-                config_data = json.load(f)
-            # Basic validation to ensure it's a dictionary
-            if isinstance(config_data, dict):
-                return config_data
-        except json.JSONDecodeError as e:
-            # The file is corrupt. Back it up and notify the user.
-            print(f"Error loading config.json: {e}")
-            corrupt_path = os.path.join(CONFIG_DIR, "config.json.corrupt")
-            try:
-                app = QApplication.instance() or QApplication(sys.argv)
-                os.rename(CONFIG_FILE, corrupt_path)
-                QMessageBox.warning(
-                    None,
-                    "Configuration Error",
-                    f"Your config.json file was corrupt and has been backed up to:\n{corrupt_path}\n\nA new configuration will be created."
-                )
-            except Exception as backup_error:
-                QMessageBox.critical(
-                    None,
-                    "Configuration Error",
-                    f"Your config.json file is corrupt, but could not be backed up.\n\nError: {backup_error}"
-                )
-        except Exception as e:
-            print(f"An unexpected error occurred while loading config: {e}")
+    """Loads the configuration via crosspatch.config; runs first-time setup dialogs if needed."""
+    result = _config.load_config(Path(CONFIG_FILE))
+    if result.status == _config.LoadStatus.OK:
+        return _config.apply_defaults(result.config)
 
-    # If we reach here, it means no valid config exists. Create a new one.
+    if result.status == _config.LoadStatus.CORRUPT_BACKED_UP:
+        QApplication.instance() or QApplication(sys.argv)
+        QMessageBox.warning(
+            None,
+            "Configuration Error",
+            f"Your config.json file was corrupt and has been backed up to:\n{result.backup_path}\n\nA new configuration will be created."
+        )
+    elif result.status == _config.LoadStatus.CORRUPT_NOT_BACKED_UP:
+        QApplication.instance() or QApplication(sys.argv)
+        QMessageBox.critical(
+            None,
+            "Configuration Error",
+            f"Your config.json file is corrupt, but could not be backed up.\n\nError: {result.error}"
+        )
+
+    # No valid config exists. Create a new one.
     print("No valid configuration found. Creating a new one.")
     try:
         default_root, detected = default_game_folder()
         cfg = {
             "mods_folder": default_mods_folder(),
             "game_root": default_root,
-            "game_mods_folder": os.path.join(default_root, "UNION", "Content", "Paks", "~mods"),
-            "ue4ss_mods_folder": os.path.join(default_root, "UNION", "Binaries", "Win64", "ue4ss", "Mods"),
-            "ue4ss_logic_mods_folder": os.path.join(default_root, "UNION", "Content", "Paks", "LogicMods"),
+            **_config.derive_game_paths(Path(default_root)),
             "enabled_mods": {},
             "show_cmd_logs": False,
             "steam_detected": detected,
             "mod_priority": [],
             "window_size": "580x720"
         }
+        cfg = _config.apply_defaults(cfg)
         save_config(cfg)
         return cfg
     except SystemExit as e:
@@ -217,8 +201,12 @@ def load_config():
         sys.exit(f"Configuration setup cancelled. {e}")
 
 def save_config(cfg):
-    with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, indent=2)
+    """Saves the configuration atomically via crosspatch.config."""
+    try:
+        _config.save_config(Path(CONFIG_FILE), cfg)
+    except ConfigError as e:
+        print(f"Error saving config.json: {e}")
+        raise
 
 def register_url_protocol():
     """
