@@ -323,3 +323,14 @@ class ParserError(CrossPatchError):
     Attributes:
         user_hint (str | None): Inherited, see CrossPatchError.
     """
+
+
+class InstallError(CrossPatchError):
+    """
+    Class: InstallError
+    Description: A mod could not be installed (invalid input, unsuitable item or
+        file system problem). The mods folder is left unchanged.
+
+    Attributes:
+        user_hint (str | None): Inherited, see CrossPatchError.
+    """

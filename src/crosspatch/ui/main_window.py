@@ -1054,6 +1054,8 @@ class CrossPatchWindow(QMainWindow):
                 try:
                     # Directly fetch full item_data using the mod's type and ID
                     item_data = Util.get_gb_item_data_by_id(mod_type, mod_id)
+                    item_data.setdefault('_idRow', mod_id)  # the installer needs the item identity
+                    item_data.setdefault('_sModelName', mod_type)
                 except Exception as e:
                     QMessageBox.critical(self, "Download Error", f"Could not get mod details by ID.\n\n{e}")
                     return
@@ -1172,7 +1174,7 @@ class CrossPatchWindow(QMainWindow):
                 if selected_file:
                     self.active_download_manager = DownloadManager(self, self.cfg["mods_folder"], on_complete=self.refresh)
                     active_profile = self.profile_manager.get_active_profile()
-                    self.active_download_manager.update_specific_file(selected_file, item_data, mod_folder_name, active_profile)
+                    self.active_download_manager.update_specific_file(selected_file, item_data, mod_folder_name, active_profile, page_url=url)
             else:
                 threading.Thread(target=lambda: self.check_all_mod_updates(), daemon=True).start()
                 print("User cancelled file selection for update.")

@@ -493,7 +493,10 @@ def list_mod_folders(path):
     try:
         # Return the list unsorted to preserve the natural OS order.
         # Sorting should be handled by the UI or specific logic that needs it.
-        return [d for d in os.listdir(path) if os.path.isdir(os.path.join(path, d))]
+        return [
+            d for d in os.listdir(path)
+            if not d.startswith('.') and os.path.isdir(os.path.join(path, d))
+        ]
     except Exception:
         return []
 
