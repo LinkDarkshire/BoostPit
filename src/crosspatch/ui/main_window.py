@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import ctypes
 import threading
 import platform
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QFileDialog, QInputDialog
 )
 from PySide6.QtGui import QIcon, QAction, QFont, QDrag, QPixmap, QPainter, QColor, QDesktopServices, QImage, QDropEvent, QShortcut, QKeySequence, QMouseEvent
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtCore import Qt, QMimeData, QPoint, Signal, QObject, QUrl, QSize, QThread, QTimer, QRunnable, QThreadPool, QEvent
 
 from .dialogs.credits import CreditsWindow
@@ -538,14 +540,14 @@ class CrossPatchWindow(QMainWindow):
         bottom_button_layout = QHBoxLayout(self.bottom_button_frame)
         bottom_button_layout.setContentsMargins(0, 5, 0, 5)
 
-        self.refresh_btn = QPushButton(self.style().standardIcon(QStyle.SP_BrowserReload), " Refresh")
+        self.refresh_btn = QPushButton(self._svg_icon('refresh'), " Refresh")
         self.refresh_btn.setToolTip("Refresh mods list")
         self.refresh_btn.setToolTip("Refresh the mod list from disk")
         self.refresh_btn.clicked.connect(self.refresh)
         # bottom_button_layout.addWidget(self.refresh_btn) # Replaced by save_btn
         bottom_button_layout.addWidget(self.refresh_btn)
 
-        self.save_btn = QPushButton(self.style().standardIcon(QStyle.SP_DialogSaveButton), " Save")
+        self.save_btn = QPushButton(self._svg_icon('save'), " Save")
         self.save_btn.setToolTip("Save & apply mods")
         self.save_btn.clicked.connect(self.save_and_apply_mods)
         bottom_button_layout.addWidget(self.save_btn)
@@ -553,7 +555,7 @@ class CrossPatchWindow(QMainWindow):
 
         bottom_button_layout.addStretch()
 
-        self.search_btn = QPushButton(QIcon(os.path.join(self.assets_path, 'search.png')), "")
+        self.search_btn = QPushButton(self._svg_icon('search'), "")
         self.search_btn.setToolTip("Search mods (Ctrl+F)")
         self.search_btn.setCheckable(True)
         self.search_btn.toggled.connect(self.toggle_search_bar)
@@ -626,6 +628,34 @@ class CrossPatchWindow(QMainWindow):
 
         if not is_mods_tab and self.search_frame.isVisible():
             self.search_btn.setChecked(False) # This will hide the search bar
+
+    def _svg_icon(self, name: str, color: str = "#EEF2FF") -> QIcon:
+        """
+        Function: CrossPatchWindow._svg_icon
+        Description: Builds a QIcon from an own SVG icon in assets/icons,
+            replacing currentColor so it is visible on the dark legacy UI.
+
+        Args:
+            name (str): Icon name without extension (e.g. "search").
+            color (str): Replacement for currentColor as #RRGGBB.
+
+        Returns:
+            QIcon: The icon, or an empty icon if the file is missing or invalid.
+        """
+        path = Path(self.assets_path) / "icons" / f"{name}.svg"
+        try:
+            data = path.read_text(encoding="utf-8").replace("currentColor", color)
+        except OSError:
+            return QIcon()
+        renderer = QSvgRenderer(data.encode("utf-8"))
+        if not renderer.isValid():
+            return QIcon()
+        pixmap = QPixmap(48, 48)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        renderer.render(painter)
+        painter.end()
+        return QIcon(pixmap)
 
     def toggle_search_bar(self, checked):
         self.search_frame.setVisible(checked)
