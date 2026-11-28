@@ -606,13 +606,8 @@ def _apply_mod_configuration(mod_install_path, mod_info, profile_data):
                         os.rename(dest_file, disabled_dest_file)
 
 def get_game_mods_folder(cfg):
-    return os.path.join(
-        cfg["game_root"],
-        "UNION",
-        "Content",
-        "Paks",
-        "~mods"
-    )
+    from ..core.game import game_targets
+    return str(game_targets(Path(cfg["game_root"])).pak_mods)
 
 
 def clean_ue4ss_folders(cfg):
@@ -688,18 +683,32 @@ def remove_mod_from_game_folders(mod_name, cfg):
             print(f"Removing UE4SS logic installation: {ue4ss_logic_path}")
             shutil.rmtree(ue4ss_logic_path)
 
-def launch_game():
-    """Launches the game via Steam protocol and returns True on success."""
+def _detect_steam_kind(game_root):
+    """Returns the SteamKind owning the given game folder, or None if unknown."""
     try:
-        if platform.system() == "Windows":
-            print("Attempting to launch Sonic Racing CrossWorlds via Steam (Windows)...")
-            # webbrowser.open is simple but doesn't give feedback on success
-            os.startfile(f"steam://run/{STEAM_APP_ID}")
-        elif platform.system() == "Linux":
-            print("Attempting to launch Sonic Racing CrossWorlds via Steam (Linux)...")
-            subprocess.Popen(["steam", f"steam://rungameid/{STEAM_APP_ID}"])
-        return True
+        from ..core.steam import find_game_installs
+        target = Path(game_root).resolve()
+        for gi in find_game_installs():
+            if gi.game_root == target:
+                return gi.steam.kind
     except Exception as e:
+        print(f"Steam detection failed: {e}")
+    return None
+
+
+def launch_game(cfg=None):
+    """Launches the game via Steam (native/Flatpak/Windows) and returns True on success."""
+    from ..core.game import launch_game as core_launch_game
+    try:
+        if cfg is None:
+            from .config_legacy import load_config
+            cfg = load_config()
+        kind = None
+        if platform.system() != "Windows" and cfg.get("game_root"):
+            kind = _detect_steam_kind(cfg["game_root"])
+        core_launch_game(kind)
+        return True
+    except Exception as e:  # includes LaunchError
         print(f"Failed to launch game: {e}")
         return False
 
@@ -708,11 +717,10 @@ def _ensure_ue4ss_installed(cfg, root_window):
     # Local import to break circular dependency. Use direct import as the script is run from within src.
     from .download_manager import DownloadManager
     """Checks if UE4SS is installed and installs it if not."""
+    from ..core.game import is_ue4ss_installed
     win64_path = os.path.join(cfg["game_root"], "UNION", "Binaries", "Win64")
-    ue4ss_folder = os.path.join(win64_path, "ue4ss")
-    dwmapi_dll = os.path.join(win64_path, "dwmapi.dll")
 
-    if os.path.isdir(ue4ss_folder) and os.path.exists(dwmapi_dll):
+    if is_ue4ss_installed(Path(cfg["game_root"])):
         print("UE4SS is already installed.")
         return True # UE4SS is present
 

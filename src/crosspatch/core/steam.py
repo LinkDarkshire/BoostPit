@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from crosspatch.constants import STEAM_APP_ID
+from crosspatch.core.game import is_valid_game_dir
 from crosspatch.core.vdf import parse_vdf
 from crosspatch.errors import VdfParseError
 
@@ -70,23 +71,6 @@ class GameInstall:
     game_root: Path
     library: Path
     steam: SteamInstall
-
-
-def _is_valid_game_dir(path: Path) -> bool:
-    """
-    Function: _is_valid_game_dir
-    Description: Checks whether a folder looks like the game installation.
-
-    Args:
-        path (Path): Candidate game folder.
-
-    Returns:
-        bool: True if UNION/Content/Paks exists below the folder.
-    """
-    try:
-        return (path / "UNION" / "Content" / "Paks").is_dir()
-    except OSError:
-        return False
 
 
 def _safe_is_file(path: Path) -> bool:
@@ -379,7 +363,7 @@ def find_game_installs(
                 names.append(_DEFAULT_INSTALLDIR)
             for name in names:
                 game_root = library / "steamapps" / "common" / name
-                if not _is_valid_game_dir(game_root):
+                if not is_valid_game_dir(game_root):
                     continue
                 try:
                     resolved = game_root.resolve()
