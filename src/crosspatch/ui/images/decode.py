@@ -1,0 +1,85 @@
+"""Safe decoding and scaling of preview images (docs/DESIGN.md section 9.3)."""
+
+from __future__ import annotations
+
+from typing import Final, Literal
+
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRect, QSize, Qt
+from PySide6.QtGui import QImage, QImageReader
+
+from crosspatch.errors import ImageDecodeError
+
+ALLOWED_FORMATS: Final = frozenset({"jpeg", "png", "webp", "gif"})
+MAX_PIXELS: Final = 100_000_000
+
+
+def decode_scaled(
+    data: bytes,
+    target: QSize,
+    *,
+    mode: Literal["cover", "contain"] = "cover",
+    allocation_limit_mb: int = 64,
+) -> QImage:
+    """
+    Function: decode_scaled
+    Description: Decodes an image from memory and scales it without distortion.
+        "cover" fills the target and crops the centre (result has exactly the
+        target size), "contain" fits the image into the target. Only jpeg, png,
+        webp and gif (first frame) are accepted. Safe to call in worker threads.
+
+    Args:
+        data (bytes): Raw image file content.
+        target (QSize): Wanted size in pixels, both dimensions positive.
+        mode (Literal["cover", "contain"]): Scaling mode. Defaults to "cover".
+        allocation_limit_mb (int): Qt allocation limit in MiB against
+            decompression bombs. Defaults to 64.
+
+    Returns:
+        QImage: The decoded and scaled image.
+
+    Raises:
+        ImageDecodeError: If the target is invalid, the format is not allowed,
+            the data is damaged or the image exceeds the size limits.
+    """
+    if target.width() <= 0 or target.height() <= 0:
+        raise ImageDecodeError("Invalid target size")
+    if mode not in ("cover", "contain"):
+        raise ImageDecodeError("Invalid scaling mode")
+    if not data:
+        raise ImageDecodeError("Empty image data")
+    array = QByteArray(data)
+    buffer = QBuffer(array)
+    if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):
+        raise ImageDecodeError("Cannot open image buffer")
+    reader = QImageReader(buffer)
+    reader.setAllocationLimit(allocation_limit_mb)
+    fmt = bytes(reader.format().data()).decode("ascii", "replace").lower()
+    if fmt not in ALLOWED_FORMATS:
+        raise ImageDecodeError("Unsupported image format")
+    source = reader.size()
+    if source.width() <= 0 or source.height() <= 0:
+        raise ImageDecodeError("Image size unknown")
+    if source.width() * source.height() > MAX_PIXELS:
+        raise ImageDecodeError("Image has too many pixels")
+    expand = (
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding
+        if mode == "cover"
+        else Qt.AspectRatioMode.KeepAspectRatio
+    )
+    scaled_size = source.scaled(target, expand)
+    if scaled_size.width() < source.width() and scaled_size.height() < source.height():
+        reader.setScaledSize(scaled_size)
+    image = reader.read()
+    if image.isNull():
+        raise ImageDecodeError("Image could not be decoded")
+    if image.size() != scaled_size:
+        image = image.scaled(
+            scaled_size,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+    if mode == "cover":
+        x = max(0, (image.width() - target.width()) // 2)
+        y = max(0, (image.height() - target.height()) // 2)
+        image = image.copy(QRect(x, y, target.width(), target.height()))
+    return image

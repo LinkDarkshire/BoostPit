@@ -334,3 +334,14 @@ class InstallError(CrossPatchError):
     Attributes:
         user_hint (str | None): Inherited, see CrossPatchError.
     """
+
+
+class ImageDecodeError(CrossPatchError):
+    """
+    Class: ImageDecodeError
+    Description: A preview image could not be decoded (unsupported format, damaged
+        data or exceeded size limits). Never shown to the user, the placeholder stays.
+
+    Attributes:
+        user_hint (str | None): Inherited, see CrossPatchError.
+    """
