@@ -1185,32 +1185,20 @@ class CrossPatchWindow(QMainWindow):
     def check_all_mod_updates(self, manual_check=False):
         print("Checking all mods for updates...")
         updates = {}
-        mod_folders = Util.list_mod_folders(self.cfg["mods_folder"])
+        try:
+            from pathlib import Path
+            from ..core.modinfo import read_mod_info as _read_info
+            from ..core.updates import check_updates
+            from ..gamebanana.api import GameBananaApi
+            from ..gamebanana.client import GameBananaClient
 
-        for mod_folder_name in mod_folders:
-            mod_info = Util.read_mod_info(os.path.join(self.cfg["mods_folder"], mod_folder_name))
-            mod_name = mod_info.get("name", mod_folder_name)
-            mod_version = mod_info.get("version", "1.0")
-            mod_page = mod_info.get("mod_page")
-
-            if not mod_page or not mod_page.startswith("https://gamebanana.com"):
-                continue
-
-            try:
-                gb_version = Util.get_gb_mod_version(mod_page)
-                if not gb_version:
-                    continue
-                if Util.is_newer_version(mod_version, gb_version):
-                    updates[mod_folder_name] = {
-                        'name': mod_name,
-                        'current': mod_version,
-                        'new': gb_version,
-                        'url': mod_page,
-                        'folder_name': mod_folder_name
-                    }
-                    print(f"Update found for {mod_name}: {mod_version} -> {gb_version}")
-            except Exception as e:
-                print(f"Error checking {mod_name}: {str(e)}")
+            mods_root = Path(self.cfg["mods_folder"])
+            infos = [_read_info(mods_root / name) for name in Util.list_mod_folders(str(mods_root))]
+            api = GameBananaApi(GameBananaClient())  # public client, max. 5 requests/s
+            found = check_updates(infos, api)
+            updates = {folder: u.to_legacy_dict() for folder, u in found.items()}
+        except Exception as e:
+            print(f"Update check failed: {e}")
 
         # Emit signal to update UI on the main thread
         self.mod_update_check_finished.emit(updates, manual_check)
