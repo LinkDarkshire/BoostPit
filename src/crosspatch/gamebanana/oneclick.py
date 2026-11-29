@@ -91,6 +91,9 @@ def _fail(message: str, hint: str = _HINT_GENERIC) -> OneClickUrlError:
     return OneClickUrlError(message, user_hint=hint)
 
 
+FILECACHE_HOST_RE = re.compile(r"filecache[0-9]{1,3}\.gamebanana\.com")
+
+
 def _split_host_path(url: str) -> tuple[str, str, str, str, str] | None:
     """
     Function: _split_host_path
@@ -113,15 +116,18 @@ def _split_host_path(url: str) -> tuple[str, str, str, str, str] | None:
     return parts.scheme.lower(), parts.netloc.lower(), parts.path, parts.query, parts.fragment
 
 
-def is_allowed_download_url(url: str) -> bool:
+def is_allowed_download_url(url: str, *, redirect: bool = False) -> bool:
     """
     Function: is_allowed_download_url
     Description: Checks that a download URL is https and points to GameBanana
         (/mmdl/<id> or /dl/<id> on gamebanana.com / www.gamebanana.com, or
-        any path on files.gamebanana.com).
+        any path on files.gamebanana.com). Hosts filecacheNN.gamebanana.com
+        (ARCHITECTURE 5.9.5, ADR-033) are accepted only as redirect targets.
 
     Args:
         url (str): URL to check.
+        redirect (bool): True if the URL is a redirect target (hop >= 1);
+            only then filecache hosts are allowed. Defaults to False.
 
     Returns:
         bool: True if the URL may be downloaded.
@@ -132,7 +138,7 @@ def is_allowed_download_url(url: str) -> bool:
     scheme, netloc, path, query, fragment = split
     if scheme != "https":
         return False
-    if netloc == _FILES_HOST:
+    if netloc == _FILES_HOST or (redirect and FILECACHE_HOST_RE.fullmatch(netloc)):
         return bool(path) and path != "/" and ".." not in path.split("/")
     if netloc in _GB_HOSTS:
         return _DL_PATH.fullmatch(path) is not None and not query and not fragment

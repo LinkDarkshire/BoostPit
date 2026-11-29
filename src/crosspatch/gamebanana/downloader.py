@@ -23,7 +23,7 @@ import requests
 
 from crosspatch.constants import USER_AGENT
 from crosspatch.errors import DownloadCancelled, DownloadError
-from crosspatch.gamebanana.oneclick import is_allowed_download_url
+from crosspatch.gamebanana.oneclick import FILECACHE_HOST_RE, is_allowed_download_url
 
 _LOG = logging.getLogger(__name__)
 
@@ -53,14 +53,17 @@ class DownloadProgress:
     total: int | None
 
 
-def _check_url(url: str) -> None:
+def _check_url(url: str, *, redirect: bool = False) -> None:
     """
     Function: _check_url
     Description: Validates a download or redirect URL: length, https, allowed
         host, no credentials or custom port, and the GameBanana path rules.
+        Hosts filecacheNN.gamebanana.com (exact pattern, no wildcard) are only
+        accepted as redirect targets, never as the start URL.
 
     Args:
         url (str): Absolute URL to check.
+        redirect (bool): True for redirect targets (hop >= 1). Defaults to False.
 
     Returns:
         None
@@ -77,11 +80,18 @@ def _check_url(url: str) -> None:
         raise DownloadError("Download URL is malformed") from exc
     if (
         parts.scheme != "https"
-        or parts.hostname not in ALLOWED_DOWNLOAD_HOSTS
+        or not (
+            parts.hostname in ALLOWED_DOWNLOAD_HOSTS
+            or (
+                redirect
+                and parts.hostname is not None
+                and FILECACHE_HOST_RE.fullmatch(parts.hostname) is not None
+            )
+        )
         or parts.username is not None
         or parts.password is not None
         or port not in (None, 443)
-        or not is_allowed_download_url(url)
+        or not is_allowed_download_url(url, redirect=redirect)
     ):
         raise DownloadError(
             "Download URL is not allowed", user_hint="Only downloads from GameBanana are allowed."
@@ -168,7 +178,7 @@ def _open_response(
             if not location:
                 raise DownloadError("Redirect without target")
             url = urljoin(url, location)
-            _check_url(url)
+            _check_url(url, redirect=True)
             continue
         if resp.status_code != 200:
             status = resp.status_code
