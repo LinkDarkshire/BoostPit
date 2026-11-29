@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Literal
+import re
+from typing import Final, Literal
+from urllib.parse import urlsplit
 
 from crosspatch.core.browse import (
     SORT_DOWNLOADED,
@@ -16,6 +18,7 @@ from crosspatch.core.browse import (
     BrowsePage,
     BrowseQuery,
 )
+from crosspatch.core.previews import is_allowed_image_url
 from crosspatch.gamebanana.api import GameBananaApi
 from crosspatch.gamebanana.models import (
     BROWSABLE_TYPES,
@@ -35,6 +38,67 @@ _SORTS: dict[str, SortOrder] = {
     SORT_VIEWED: SortOrder.MOST_VIEWED,
     SORT_FEATURED: SortOrder.FEATURED,
 }
+
+
+PROFILE_HOSTS: Final = frozenset({"gamebanana.com", "www.gamebanana.com"})
+MAX_PROFILE_URL_LENGTH: Final = 2048
+_PCT_CONTROL: Final = re.compile(r"%(?:[01][0-9a-fA-F]|7[fF])")
+
+
+def is_allowed_profile_url(url: str) -> bool:
+    """
+    Function: is_allowed_profile_url
+    Description: Tells whether a URL may be opened as an item profile link: https
+        on gamebanana.com or www.gamebanana.com (both exact matches, no
+        normalisation), no credentials, port 443 only, ASCII only, no backslash,
+        whitespace or control characters (also percent-encoded, %00-%1F and %7F),
+        at most 2048 characters.
+
+    Args:
+        url (str): URL to check.
+
+    Returns:
+        bool: True if the URL is allowed. Never raises.
+    """
+    try:
+        if (
+            not isinstance(url, str)
+            or not url
+            or len(url) > MAX_PROFILE_URL_LENGTH
+            or not url.isascii()
+            or _PCT_CONTROL.search(url) is not None
+            or "\\" in url
+            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url)
+        ):
+            return False
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    return (
+        parts.scheme == "https"
+        and parts.hostname in PROFILE_HOSTS
+        and parts.username is None
+        and parts.password is None
+        and port in (None, 443)
+        and bool(parts.path)
+    )
+
+
+def _safe_thumbnail(item: GBItemSummary) -> str:
+    """
+    Function: _safe_thumbnail
+    Description: Returns the thumbnail URL of an item if it passes the image URL
+        allow-list, otherwise an empty string.
+
+    Args:
+        item (GBItemSummary): GameBanana summary.
+
+    Returns:
+        str: Allowed https image URL or "".
+    """
+    url = item.thumbnail.url(THUMBNAIL_SIZE) if item.thumbnail else ""
+    return url if is_allowed_image_url(url) else ""
 
 
 def _to_item(item: GBItemSummary) -> BrowseItem:
@@ -61,9 +125,9 @@ def _to_item(item: GBItemSummary) -> BrowseItem:
         has_files=item.has_files,
         sensitive=item.is_sensitive,
         obsolete=item.is_obsolete,
-        thumbnail_url=item.thumbnail.url(THUMBNAIL_SIZE) if item.thumbnail else "",
+        thumbnail_url=_safe_thumbnail(item),
         category_name=cat.name if cat else "",
-        profile_url=item.profile_url,
+        profile_url=item.profile_url if is_allowed_profile_url(item.profile_url) else "",
     )
 
 

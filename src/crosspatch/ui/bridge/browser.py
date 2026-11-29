@@ -22,10 +22,12 @@ from PySide6.QtCore import (
     Qt,
     QThreadPool,
     QTimer,
+    QUrl,
     Signal,
     SignalInstance,
     Slot,
 )
+from PySide6.QtGui import QDesktopServices
 
 from crosspatch.core.browse import (
     SORT_DOWNLOADED,
@@ -40,7 +42,9 @@ from crosspatch.core.browse import (
     BrowseQuery,
     BrowseSource,
 )
+from crosspatch.core.previews import is_allowed_image_url
 from crosspatch.errors import NetworkError
+from crosspatch.gamebanana.source import is_allowed_profile_url
 from crosspatch.ui.workers import Worker, run_in_background
 
 _LOG = logging.getLogger(__name__)
@@ -189,10 +193,10 @@ class BrowserModel(QAbstractListModel):
         if key == "obsolete":
             return item.obsolete
         if key == "thumbnailUrl":
-            return item.thumbnail_url
+            return item.thumbnail_url if is_allowed_image_url(item.thumbnail_url) else ""
         if key == "categoryName":
             return item.category_name
-        return item.profile_url
+        return item.profile_url if is_allowed_profile_url(item.profile_url) else ""
 
     def set_items(self, items: tuple[BrowseItem, ...]) -> None:
         """
@@ -855,6 +859,25 @@ class BrowserController(QObject):
         self.queryChanged.emit()
         self.categoriesChanged.emit()
         self.start()
+
+    @Slot(str)
+    def openProfile(self, url: str) -> None:  # noqa: N802
+        """
+        Function: BrowserController.openProfile
+        Description: Opens an item profile page in the system browser, but only if
+            the URL passes is_allowed_profile_url; anything else is ignored.
+
+        Args:
+            url (str): Profile URL coming from QML.
+
+        Returns:
+            None
+        """
+        if not is_allowed_profile_url(url):
+            _LOG.warning("Refusing to open disallowed profile URL")
+            return
+        if not QDesktopServices.openUrl(QUrl(url)):
+            _LOG.warning("Could not open profile URL %r", url)
 
     # ----- internals --------------------------------------------------
 
