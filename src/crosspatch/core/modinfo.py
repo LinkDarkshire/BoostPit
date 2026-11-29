@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 
 from crosspatch.errors import ModInfoError
 from crosspatch.gamebanana.models import GBItemDetail
@@ -17,12 +18,17 @@ from crosspatch.gamebanana.models import GBItemDetail
 logger = logging.getLogger(__name__)
 
 ModType = Literal["pak", "ue4ss-script", "ue4ss-logic"]
+ModSource = Literal["gamebanana", "nexus", "local"]
 UNCATEGORIZED = "Uncategorized"
 INFO_FILE_NAME = "info.json"
 MAX_INFO_SIZE = 1024 * 1024
 
 _MOD_TYPES: tuple[str, ...] = ("pak", "ue4ss-script", "ue4ss-logic")
-_KNOWN_KEYS = frozenset({"name", "version", "author", "mod_page", "mod_type", "category", "gb"})
+_MOD_SOURCES: tuple[str, ...] = ("gamebanana", "nexus", "local")
+_GB_HOSTS = frozenset({"gamebanana.com", "www.gamebanana.com"})
+_KNOWN_KEYS = frozenset(
+    {"name", "version", "author", "mod_page", "mod_type", "category", "gb", "source", "nexus"}
+)
 
 
 @dataclass
@@ -37,7 +43,7 @@ class ModCategory:
         root_id (int | None): Id of the root (super) category.
         root_name (str | None): Name of the root (super) category.
         item_type (str): GameBanana item type, e.g. "Mod" or "Sound".
-        source (str): "gamebanana" or "manual".
+        source (str): "gamebanana", "nexus" or "manual".
     """
 
     id: int | None
@@ -45,7 +51,7 @@ class ModCategory:
     root_id: int | None = None
     root_name: str | None = None
     item_type: str = "Mod"
-    source: Literal["gamebanana", "manual"] = "manual"
+    source: Literal["gamebanana", "nexus", "manual"] = "manual"
 
     @property
     def group_name(self) -> str:
@@ -86,6 +92,32 @@ class GBOrigin:
 
 
 @dataclass
+class NexusOrigin:
+    """
+    Class: NexusOrigin
+    Description: Records which Nexus Mods item and file a mod was installed from
+        (data model only, prepared for v1.3).
+
+    Attributes:
+        game_domain (str): Nexus game domain.
+        mod_id (int): Nexus mod id.
+        file_id (int | None): Id of the installed file.
+        file_name (str | None): Name of the installed file.
+        version (str | None): Version of the installed file.
+        file_date (int | None): Upload timestamp of the file (Unix seconds).
+        installed_at (str | None): ISO 8601 installation time.
+    """
+
+    game_domain: str
+    mod_id: int
+    file_id: int | None = None
+    file_name: str | None = None
+    version: str | None = None
+    file_date: int | None = None
+    installed_at: str | None = None
+
+
+@dataclass
 class ModInfo:
     """
     Class: ModInfo
@@ -100,6 +132,10 @@ class ModInfo:
         mod_type (ModType): "pak", "ue4ss-script" or "ue4ss-logic".
         category (ModCategory | None): Category, None if uncategorized.
         gb (GBOrigin | None): GameBanana origin, None for manual installs.
+        source (ModSource): Origin of the mod; derived for old files without "source".
+        source_stored (bool): True if "source" is written to info.json (set by the
+            installer or already present in the file); old files stay untouched.
+        nexus (NexusOrigin | None): Nexus origin, None if absent or malformed.
         valid (bool): False if info.json is damaged.
         error (str | None): Reason when valid is False.
         extra (dict[str, Any]): All other keys, passed through unchanged.
@@ -113,6 +149,9 @@ class ModInfo:
     mod_type: ModType = "pak"
     category: ModCategory | None = None
     gb: GBOrigin | None = None
+    source: ModSource = "local"
+    source_stored: bool = False
+    nexus: NexusOrigin | None = None
     valid: bool = True
     error: str | None = None
     extra: dict[str, Any] = field(default_factory=dict)
@@ -202,7 +241,9 @@ def _parse_category(raw: Any) -> ModCategory | None:
         root_id=_opt_int(raw.get("root_id")),
         root_name=_opt_str(raw.get("root_name")),
         item_type=_opt_str(raw.get("item_type")) or "Mod",
-        source="gamebanana" if source == "gamebanana" else "manual",
+        source=cast(Literal["gamebanana", "nexus"], source)
+        if source in ("gamebanana", "nexus")
+        else "manual",
     )
 
 
@@ -230,6 +271,85 @@ def _parse_gb(raw: Any) -> GBOrigin | None:
         file_date=_opt_int(raw.get("file_date")),
         installed_at=_opt_str(raw.get("installed_at")),
     )
+
+
+def _parse_nexus(raw: Any) -> NexusOrigin | None:
+    """
+    Function: _parse_nexus
+    Description: Builds a NexusOrigin from the info.json "nexus" object.
+
+    Args:
+        raw (Any): Raw JSON value.
+
+    Returns:
+        NexusOrigin | None: The origin, or None if raw is malformed (wrong types,
+            missing game_domain or mod_id).
+    """
+    if not isinstance(raw, dict):
+        return None
+    game_domain = raw.get("game_domain")
+    mod_id = _opt_int(raw.get("mod_id"))
+    if not isinstance(game_domain, str) or not game_domain or mod_id is None:
+        return None
+    return NexusOrigin(
+        game_domain=game_domain,
+        mod_id=mod_id,
+        file_id=_opt_int(raw.get("file_id")),
+        file_name=_opt_str(raw.get("file_name")),
+        version=_opt_str(raw.get("version")),
+        file_date=_opt_int(raw.get("file_date")),
+        installed_at=_opt_str(raw.get("installed_at")),
+    )
+
+
+def _is_gb_page(url: Any) -> bool:
+    """
+    Function: _is_gb_page
+    Description: Checks whether a mod page URL has a GameBanana host.
+
+    Args:
+        url (Any): Raw mod_page value.
+
+    Returns:
+        bool: True only for http(s) URLs whose host is gamebanana.com or
+            www.gamebanana.com. Never raises.
+    """
+    if not isinstance(url, str):
+        return False
+    try:
+        parts = urlsplit(url.strip())
+        host = parts.hostname
+    except ValueError:
+        return False
+    return parts.scheme in ("http", "https") and host in _GB_HOSTS
+
+
+def resolve_source(raw: Mapping[str, Any]) -> ModSource:
+    """
+    Function: resolve_source
+    Description: Determines the origin of a mod from raw info.json data (FA-62).
+        Order: valid explicit "source", "gb" block, GameBanana host in "mod_page",
+        "nexus" block, otherwise local.
+
+    Args:
+        raw (Mapping[str, Any]): Raw info.json content.
+
+    Returns:
+        ModSource: The resolved source; unknown values yield "local". Never raises.
+    """
+    try:
+        explicit = raw.get("source")
+        if isinstance(explicit, str) and explicit in _MOD_SOURCES:
+            return cast(ModSource, explicit)
+        if isinstance(raw.get("gb"), Mapping):
+            return "gamebanana"
+        if _is_gb_page(raw.get("mod_page")):
+            return "gamebanana"
+        if isinstance(raw.get("nexus"), Mapping):
+            return "nexus"
+    except Exception:  # pragma: no cover - defensive, a foreign Mapping may misbehave
+        logger.debug("resolve_source failed", exc_info=True)
+    return "local"
 
 
 def _default_info(mod_dir: Path) -> ModInfo:
@@ -289,12 +409,20 @@ def read_mod_info(mod_dir: Path) -> ModInfo:
         info.mod_type = cast(ModType, mod_type)
     info.category = _parse_category(data.get("category"))
     info.gb = _parse_gb(data.get("gb"))
+    info.nexus = _parse_nexus(data.get("nexus"))
+    info.source = resolve_source(data)
+    info.source_stored = data.get("source") in _MOD_SOURCES
     info.extra = {k: v for k, v in data.items() if k not in _KNOWN_KEYS}
     # Keep malformed category/gb values so a write does not lose them.
     if "category" in data and info.category is None:
         info.extra["category"] = data["category"]
     if "gb" in data and info.gb is None:
         info.extra["gb"] = data["gb"]
+    if "nexus" in data and info.nexus is None:
+        logger.warning("Malformed nexus block in %s, ignored but kept", info_file)
+        info.extra["nexus"] = data["nexus"]
+    if "source" in data and not info.source_stored:
+        info.extra["source"] = data["source"]  # unknown value: keep unchanged
     return info
 
 
@@ -317,6 +445,9 @@ def _to_dict(info: ModInfo) -> dict[str, Any]:
         "mod_type": info.mod_type,
     }
     data.update(info.extra)
+    if info.source_stored:
+        # Set after the extra keys so a stale unknown value cannot override it.
+        data["source"] = info.source
     if info.category is not None:
         cat = info.category
         data["category"] = {
@@ -336,6 +467,18 @@ def _to_dict(info: ModInfo) -> dict[str, Any]:
             "file_name": gb.file_name,
             "file_date": gb.file_date,
             "installed_at": gb.installed_at,
+        }
+    if info.nexus is not None:
+        # Same rule as for source: the parsed block wins over a stale extra copy.
+        nx = info.nexus
+        data["nexus"] = {
+            "game_domain": nx.game_domain,
+            "mod_id": nx.mod_id,
+            "file_id": nx.file_id,
+            "file_name": nx.file_name,
+            "version": nx.version,
+            "file_date": nx.file_date,
+            "installed_at": nx.installed_at,
         }
     return data
 
@@ -383,7 +526,8 @@ def to_legacy_dict(info: ModInfo) -> dict[str, Any]:
 
     Returns:
         dict[str, Any]: Dict with name, version, author, mod_type, the remaining
-            stored keys (pak_data, configuration, ...) and category/gb if set.
+            stored keys (pak_data, configuration, ...), category/gb/nexus if set
+            and "source" if it is stored in the file (not for old files).
             mod_page is only included if it is not empty.
     """
     data = _to_dict(info)

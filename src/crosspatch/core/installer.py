@@ -247,7 +247,13 @@ def _info_from_archive(content: Path, fallback_name: str) -> ModInfo:
     shipped = read_mod_info(content)
     has_file = (content / "info.json").is_file() and shipped.valid
     name = _CONTROL_CHARS.sub("", shipped.name if has_file else "").strip() or fallback_name
-    info = ModInfo(folder_name="", name=name, mod_type=detect_mod_type(content))
+    info = ModInfo(
+        folder_name="",
+        name=name,
+        mod_type=detect_mod_type(content),
+        source="local",
+        source_stored=True,
+    )
     if has_file:
         info.version = shipped.version
         info.author = shipped.author
@@ -294,6 +300,8 @@ def _info_from_gb(detail: GBItemDetail, file: GBFile) -> ModInfo:
         author=_CONTROL_CHARS.sub("", detail.submitter).strip()[:100] or "Unknown",
         mod_page=_page_url(detail),
         category=category_from_gb(detail),
+        source="gamebanana",
+        source_stored=True,
         gb=GBOrigin(
             item_type=detail.item_type,
             item_id=detail.item_id,
