@@ -151,16 +151,32 @@ def center_window_pyside(window):
     window.move(window_geometry.topLeft())
 
 def get_gb_page_url_from_item_data(item_data):
-    """Constructs a full GameBanana page URL from item data."""
+    """Builds a canonical GameBanana item page URL from item data.
+
+    The URL is only returned if it is a valid GameBanana item page
+    (checked by parse_gb_page_url); a non-string or foreign _sProfileUrl
+    yields None instead of being passed on.
+    """
     profile_url = item_data.get('_sProfileUrl')
     if profile_url:
-        if profile_url.startswith(("https://", "http://")):
-            return profile_url
-        return f"https://gamebanana.com/{profile_url.lstrip('/')}"
-    
-    item_type = item_data.get('_sModelName', '').lower()
+        if not isinstance(profile_url, str):
+            return None
+        if not profile_url.startswith(("https://", "http://")):
+            profile_url = f"https://gamebanana.com/{profile_url.lstrip('/')}"
+        parsed = parse_gb_page_url(profile_url)
+        if parsed is None:
+            return None
+        item_type, item_id = parsed
+        return f"https://gamebanana.com/{item_type.lower()}s/{item_id}"
+
+    model_name = item_data.get('_sModelName', '')
+    item_type = model_name.lower() if isinstance(model_name, str) else ''
     item_id = item_data.get('_idRow')
-    if item_type and item_id:
+    if isinstance(item_id, bool) or not isinstance(item_id, (int, str)):
+        return None
+    if re.fullmatch(r'[0-9]{1,10}', str(item_id)) is None:
+        return None
+    if item_type and item_id and re.fullmatch(r'[a-z]{1,20}', item_type):
         return f"https://gamebanana.com/{item_type}s/{item_id}"
     return None
 

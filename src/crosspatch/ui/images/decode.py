@@ -13,6 +13,29 @@ ALLOWED_FORMATS: Final = frozenset({"jpeg", "png", "webp", "gif"})
 MAX_PIXELS: Final = 100_000_000
 
 
+def detect_format(data: bytes) -> str | None:
+    """
+    Function: detect_format
+    Description: Determines the image format from magic bytes in Python so no
+        Qt plugin is consulted for unknown or unwanted formats.
+
+    Args:
+        data (bytes): Raw image file content.
+
+    Returns:
+        str | None: "png", "jpeg", "webp" or "gif", or None if unrecognised.
+    """
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    return None
+
+
 def decode_scaled(
     data: bytes,
     target: QSize,
@@ -25,7 +48,8 @@ def decode_scaled(
     Description: Decodes an image from memory and scales it without distortion.
         "cover" fills the target and crops the centre (result has exactly the
         target size), "contain" fits the image into the target. Only jpeg, png,
-        webp and gif (first frame) are accepted. Safe to call in worker threads.
+        webp and gif (first frame) are accepted; the format is decided from
+        magic bytes in Python and handed fixed to the Qt reader. Safe to call in worker threads.
 
     Args:
         data (bytes): Raw image file content.
@@ -47,15 +71,17 @@ def decode_scaled(
         raise ImageDecodeError("Invalid scaling mode")
     if not data:
         raise ImageDecodeError("Empty image data")
+    fmt = detect_format(data)
+    if fmt is None or fmt not in ALLOWED_FORMATS:
+        raise ImageDecodeError("Unsupported image format")
     array = QByteArray(data)
     buffer = QBuffer(array)
     if not buffer.open(QIODevice.OpenModeFlag.ReadOnly):
         raise ImageDecodeError("Cannot open image buffer")
-    reader = QImageReader(buffer)
+    reader = QImageReader(buffer, QByteArray(fmt.encode("ascii")))
+    reader.setDecideFormatFromContent(False)
+    reader.setAutoDetectImageFormat(False)
     reader.setAllocationLimit(allocation_limit_mb)
-    fmt = bytes(reader.format().data()).decode("ascii", "replace").lower()
-    if fmt not in ALLOWED_FORMATS:
-        raise ImageDecodeError("Unsupported image format")
     source = reader.size()
     if source.width() <= 0 or source.height() <= 0:
         raise ImageDecodeError("Image size unknown")

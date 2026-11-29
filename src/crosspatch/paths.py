@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import platform
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from crosspatch.constants import APP_NAME
 from crosspatch.errors import ConfigError
@@ -81,6 +82,27 @@ def _xdg_dir(env: Mapping[str, str], name: str, default: Path) -> Path:
     return default
 
 
+def _windows_env_dir(env: Mapping[str, str], name: str, default: Path) -> Path:
+    """
+    Function: _windows_env_dir
+    Description: Reads a Windows base directory variable; empty or relative
+        values are discarded so the application never writes relative to the
+        current working directory.
+
+    Args:
+        env (Mapping[str, str]): Environment variables.
+        name (str): Variable name, for example "APPDATA".
+        default (Path): Fallback used when the variable is unusable.
+
+    Returns:
+        Path: The absolute base directory.
+    """
+    value = env.get(name, "")
+    if value and PureWindowsPath(value).is_absolute():
+        return Path(value)
+    return default
+
+
 def _resolve_windows(env: Mapping[str, str], home: Path) -> AppPaths:
     """
     Function: _resolve_windows
@@ -93,8 +115,8 @@ def _resolve_windows(env: Mapping[str, str], home: Path) -> AppPaths:
     Returns:
         AppPaths: The Windows paths.
     """
-    roaming = Path(env.get("APPDATA") or home / "AppData" / "Roaming")
-    local = Path(env.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    roaming = _windows_env_dir(env, "APPDATA", home / "AppData" / "Roaming")
+    local = _windows_env_dir(env, "LOCALAPPDATA", home / "AppData" / "Local")
     return AppPaths(
         config_dir=roaming / APP_NAME,
         cache_dir=local / APP_NAME / "cache",
@@ -163,10 +185,31 @@ def resolve_app_paths(
     return _resolve_posix(env, home)
 
 
+def _tighten_dir(directory: Path) -> None:
+    """
+    Function: _tighten_dir
+    Description: Sets an existing directory owned by the current user to 0o700
+        if group or others have access (older versions created 0o755).
+
+    Args:
+        directory (Path): Application directory.
+
+    Returns:
+        None
+    """
+    with contextlib.suppress(OSError):
+        info = directory.stat()
+        if info.st_uid == os.getuid() and info.st_mode & 0o077:
+            directory.chmod(0o700)
+
+
 def ensure_dirs(paths: AppPaths) -> None:
     """
     Function: ensure_dirs
     Description: Creates all four application directories if they are missing.
+        On POSIX the config, state and data directories are created with mode
+        0o700 (user only); existing directories named after the application and
+        owned by the current user are tightened to 0o700 as well.
 
     Args:
         paths (AppPaths): The directories to create.
@@ -177,9 +220,15 @@ def ensure_dirs(paths: AppPaths) -> None:
     Raises:
         ConfigError: If a directory cannot be created.
     """
+    private = (paths.config_dir, paths.state_dir, paths.data_dir)
     for directory in (paths.config_dir, paths.cache_dir, paths.state_dir, paths.data_dir):
         try:
-            directory.mkdir(parents=True, exist_ok=True)
+            if os.name == "posix" and directory in private:
+                directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if directory.name == APP_NAME:  # never touch a portable base folder
+                    _tighten_dir(directory)
+            else:
+                directory.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise ConfigError(
                 f"Cannot create directory {directory}: {exc}",

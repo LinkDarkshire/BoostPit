@@ -6,9 +6,9 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, Literal
-from urllib.parse import urlsplit
 
 from crosspatch.core.modinfo import ModInfo
+from crosspatch.core.urlcheck import is_strict_https_url
 from crosspatch.gamebanana.client import IMAGE_HOST
 from crosspatch.gamebanana.models import GBItemDetail
 from crosspatch.gamebanana.oneclick import parse_gb_page_url
@@ -54,22 +54,7 @@ def is_allowed_image_url(url: str) -> bool:
     Returns:
         bool: True if the URL is allowed. Never raises.
     """
-    try:
-        if not isinstance(url, str) or any(ch.isspace() or ord(ch) < 32 for ch in url):
-            return False
-        parts = urlsplit(url)
-        port = parts.port
-    except ValueError:
-        return False
-    return (
-        parts.scheme == "https"
-        and parts.hostname == IMAGE_HOST
-        and parts.username is None
-        and parts.password is None
-        and port in (None, 443)
-        and "\\" not in url
-        and bool(parts.path)
-    )
+    return is_strict_https_url(url, (IMAGE_HOST,))
 
 
 def _local_preview(mod_dir: Path) -> Path | None:

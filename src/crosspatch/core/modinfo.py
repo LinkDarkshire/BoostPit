@@ -312,16 +312,20 @@ def _is_gb_page(url: Any) -> bool:
 
     Returns:
         bool: True only for http(s) URLs whose host is gamebanana.com or
-            www.gamebanana.com. Never raises.
+            www.gamebanana.com, without "@" or backslash in the authority and
+            with no port or port 80/443. Never raises.
     """
     if not isinstance(url, str):
         return False
     try:
         parts = urlsplit(url.strip())
         host = parts.hostname
+        port = parts.port
     except ValueError:
         return False
-    return parts.scheme in ("http", "https") and host in _GB_HOSTS
+    if "@" in parts.netloc or "\\" in parts.netloc:
+        return False
+    return parts.scheme in ("http", "https") and host in _GB_HOSTS and port in (None, 80, 443)
 
 
 def resolve_source(raw: Mapping[str, Any]) -> ModSource:

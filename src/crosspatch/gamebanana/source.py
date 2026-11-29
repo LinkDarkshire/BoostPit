@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import re
 from typing import Final, Literal
-from urllib.parse import urlsplit
 
 from crosspatch.core.browse import (
     SORT_DOWNLOADED,
@@ -19,6 +17,7 @@ from crosspatch.core.browse import (
     BrowseQuery,
 )
 from crosspatch.core.previews import is_allowed_image_url
+from crosspatch.core.urlcheck import MAX_URL_LENGTH, is_strict_https_url
 from crosspatch.gamebanana.api import GameBananaApi
 from crosspatch.gamebanana.models import (
     BROWSABLE_TYPES,
@@ -41,8 +40,7 @@ _SORTS: dict[str, SortOrder] = {
 
 
 PROFILE_HOSTS: Final = frozenset({"gamebanana.com", "www.gamebanana.com"})
-MAX_PROFILE_URL_LENGTH: Final = 2048
-_PCT_CONTROL: Final = re.compile(r"%(?:[01][0-9a-fA-F]|7[fF])")
+MAX_PROFILE_URL_LENGTH: Final = MAX_URL_LENGTH
 
 
 def is_allowed_profile_url(url: str) -> bool:
@@ -60,29 +58,7 @@ def is_allowed_profile_url(url: str) -> bool:
     Returns:
         bool: True if the URL is allowed. Never raises.
     """
-    try:
-        if (
-            not isinstance(url, str)
-            or not url
-            or len(url) > MAX_PROFILE_URL_LENGTH
-            or not url.isascii()
-            or _PCT_CONTROL.search(url) is not None
-            or "\\" in url
-            or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in url)
-        ):
-            return False
-        parts = urlsplit(url)
-        port = parts.port
-    except ValueError:
-        return False
-    return (
-        parts.scheme == "https"
-        and parts.hostname in PROFILE_HOSTS
-        and parts.username is None
-        and parts.password is None
-        and port in (None, 443)
-        and bool(parts.path)
-    )
+    return is_strict_https_url(url, PROFILE_HOSTS)
 
 
 def _safe_thumbnail(item: GBItemSummary) -> str:

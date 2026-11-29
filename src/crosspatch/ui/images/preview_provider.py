@@ -5,7 +5,9 @@ from __future__ import annotations
 import base64
 import binascii
 import logging
+import os
 import re
+import stat
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -355,7 +357,9 @@ class PreviewProvider(QQuickAsyncImageProvider):
         """
         Function: PreviewProvider._read_local
         Description: Reads a local preview file after checking that it lies inside
-            the mods folder and is a regular file within the size limit.
+            the mods folder. The file is opened without blocking (so a FIFO cannot
+            hang the worker) and type and size are checked on the open handle,
+            which avoids a check-then-open race.
 
         Args:
             location (str): Absolute file path.
@@ -364,15 +368,31 @@ class PreviewProvider(QQuickAsyncImageProvider):
             bytes: File content.
 
         Raises:
-            ImageDecodeError: If the path is outside the mods folder or unreadable.
+            ImageDecodeError: If the path is outside the mods folder, not a
+                regular file, too large or unreadable.
         """
         try:
             root = self._mods_root().resolve()
             path = Path(location).resolve()
-            if not path.is_relative_to(root) or not path.is_file():
+            if not path.is_relative_to(root):
                 raise ImageDecodeError("Local preview outside the mods folder")
-            with path.open("rb") as handle:
-                data = handle.read(MAX_PREVIEW_BYTES + 1)
+            flags = (
+                os.O_RDONLY
+                | getattr(os, "O_NONBLOCK", 0)
+                | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_BINARY", 0)
+            )
+            fd = os.open(path, flags)
+            try:
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    raise ImageDecodeError("Local preview is not a regular file")
+                if info.st_size > MAX_PREVIEW_BYTES:
+                    raise ImageDecodeError("Local preview too large")
+                with os.fdopen(fd, "rb", closefd=False) as handle:
+                    data = handle.read(MAX_PREVIEW_BYTES + 1)
+            finally:
+                os.close(fd)
         except OSError as exc:
             raise ImageDecodeError("Local preview not readable") from exc
         if len(data) > MAX_PREVIEW_BYTES:

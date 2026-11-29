@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import socket
 import threading
 import time
 from collections.abc import Mapping
@@ -30,6 +31,7 @@ _CHUNK = 64 * 1024
 MAX_REDIRECTS = 3
 READ_DEADLINE = 60.0
 _API_HOSTS = frozenset({"gamebanana.com", "www.gamebanana.com"})
+_SOCKET_CHAIN_LOGGED = False
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 _PATH_RE = re.compile(r"[A-Za-z0-9_]+(/[A-Za-z0-9_]+)*")
 
@@ -229,7 +231,7 @@ class GameBananaClient:
         Function: GameBananaClient._fetch
         Description: Performs one rate-limited GET request, maps failures to domain
             errors and reads the body with a size limit. Logs only path, status
-            and duration.
+            and duration. More than MAX_REDIRECTS redirects end in BAD_REDIRECT.
 
         Args:
             url (str): Absolute request URL.
@@ -243,18 +245,17 @@ class GameBananaClient:
 
         Raises:
             NetworkError: On connection failure or timeout.
-            ApiError: On HTTP errors or oversized responses.
+            ApiError: On HTTP errors, oversized responses or too many redirects
+                (code BAD_REDIRECT).
             GameBananaError: If an image response is too large.
         """
-        for hop in range(MAX_REDIRECTS + 1):
-            target = self._fetch_once(
-                url, params, limit, label, follow=redirects and hop < MAX_REDIRECTS
-            )
+        for _hop in range(MAX_REDIRECTS + 1):
+            target = self._fetch_once(url, params, limit, label, follow=redirects)
             if isinstance(target, bytes):
                 return target
             url = target
             params = None
-        raise ApiError("Too many redirects", code="BAD_REDIRECT")  # pragma: no cover
+        raise ApiError("Too many redirects", code="BAD_REDIRECT")
 
     def _fetch_once(
         self,
@@ -316,6 +317,19 @@ class GameBananaClient:
             declared = resp.headers.get("Content-Length", "")
             if declared.isdigit() and int(declared) > limit:
                 raise _too_large(limit)
+            remaining = READ_DEADLINE - (time.monotonic() - started)
+            if remaining <= 0:
+                raise NetworkError("Read deadline exceeded")
+            expired = threading.Event()
+
+            def _on_deadline() -> None:
+                """Marks the deadline as hit and aborts the blocked read."""
+                expired.set()
+                _abort_response(resp)
+
+            watchdog = threading.Timer(remaining, _on_deadline)
+            watchdog.daemon = True
+            watchdog.start()
             chunks: list[bytes] = []
             size = 0
             try:
@@ -323,16 +337,59 @@ class GameBananaClient:
                     size += len(chunk)
                     if size > limit:
                         raise _too_large(limit)
-                    if time.monotonic() - started > READ_DEADLINE:
+                    if expired.is_set() or time.monotonic() - started > READ_DEADLINE:
                         raise NetworkError("Read deadline exceeded")
                     chunks.append(chunk)
             except (requests.ConnectionError, requests.Timeout) as exc:
+                if expired.is_set():
+                    raise NetworkError("Read deadline exceeded") from exc
                 raise NetworkError(f"Network failure: {type(exc).__name__}") from exc
             except requests.RequestException as exc:
+                if expired.is_set():
+                    raise NetworkError("Read deadline exceeded") from exc
                 raise NetworkError(
                     f"Request failed: {type(exc).__name__}", retryable=False
                 ) from exc
+            except (AttributeError, ValueError, OSError) as exc:
+                # A read cut off by the watchdog may fail with low-level errors.
+                if expired.is_set():
+                    raise NetworkError("Read deadline exceeded") from exc
+                raise
+            finally:
+                watchdog.cancel()
+            if expired.is_set():
+                raise NetworkError("Read deadline exceeded")
             return b"".join(chunks)
+
+
+def _abort_response(resp: requests.Response) -> None:
+    """
+    Function: _abort_response
+    Description: Aborts a streaming response from another thread. A plain
+        close() does not wake a read blocked in recv(), so the underlying
+        socket is shut down (best effort, private urllib3 attributes). The
+        response itself is NOT closed here: closing from this thread races with
+        the blocked read; the reading thread closes it when the read fails.
+
+    Args:
+        resp (requests.Response): The response to abort.
+
+    Returns:
+        None
+    """
+    global _SOCKET_CHAIN_LOGGED  # noqa: PLW0603 - log the missing chain only once
+    try:
+        raw: Any = resp.raw
+        raw._fp.fp.raw._sock.shutdown(socket.SHUT_RDWR)
+    except AttributeError:
+        if not _SOCKET_CHAIN_LOGGED:
+            _SOCKET_CHAIN_LOGGED = True
+            _LOG.debug(
+                "Socket chain of the response not found; "
+                "deadline relies on the per-chunk check and the socket timeout"
+            )
+    except (OSError, ValueError):
+        pass
 
 
 def _redirect_target(location: str, base: str) -> str:

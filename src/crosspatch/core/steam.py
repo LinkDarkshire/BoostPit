@@ -9,7 +9,7 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from crosspatch.constants import STEAM_APP_ID
@@ -20,6 +20,8 @@ from crosspatch.errors import VdfParseError
 logger = logging.getLogger(__name__)
 
 _DEFAULT_INSTALLDIR = "SonicRacingCrossWorlds"
+_MAX_VDF_BYTES = 1024 * 1024
+_MAX_LIBRARIES = 64
 _FLATPAK_BASE = Path(".var") / "app" / "com.valvesoftware.Steam"
 
 
@@ -119,7 +121,8 @@ def _windows_registry_steam_path() -> Path | None:
         None
 
     Returns:
-        Path | None: The registered path, or None if unavailable.
+        Path | None: The registered path, or None if unavailable, not a
+            string or not an absolute path.
     """
     try:
         winreg: Any = importlib.import_module("winreg")
@@ -128,7 +131,9 @@ def _windows_registry_steam_path() -> Path | None:
             value, _ = winreg.QueryValueEx(key, "SteamPath")
     except (ImportError, OSError):
         return None
-    return Path(str(value)) if value else None
+    if not isinstance(value, str) or not value or not PureWindowsPath(value).is_absolute():
+        return None
+    return Path(value)
 
 
 def candidate_steam_roots(home: Path, system: str) -> list[tuple[Path, SteamKind]]:
@@ -239,6 +244,7 @@ def _read_vdf_file(path: Path) -> dict[str, Any] | None:
     """
     Function: _read_vdf_file
     Description: Reads and parses a VDF file, logging a warning on failure.
+        Files larger than 1 MiB are rejected without being parsed.
 
     Args:
         path (Path): File to read.
@@ -247,22 +253,46 @@ def _read_vdf_file(path: Path) -> dict[str, Any] | None:
         dict[str, Any] | None: Parsed data, or None if missing or malformed.
     """
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-        return parse_vdf(text)
+        with path.open("rb") as handle:
+            raw = handle.read(_MAX_VDF_BYTES + 1)
+        if len(raw) > _MAX_VDF_BYTES:
+            logger.warning("Ignoring oversized Steam file %s (> %d bytes)", path, _MAX_VDF_BYTES)
+            return None
+        return parse_vdf(raw.decode("utf-8", errors="replace"))
     except (OSError, VdfParseError, RecursionError) as exc:
         logger.warning("Cannot read Steam file %s: %s", path, exc)
         return None
 
 
-def read_library_folders(steam_root: Path) -> list[Path]:
+def _is_unc_or_device_path(raw: str) -> bool:
+    """
+    Function: _is_unc_or_device_path
+    Description: Tells whether a Windows path string is a UNC share or a
+        device/extended-length path, that is, it starts with two path
+        separators (backslash or slash).
+
+    Args:
+        raw (str): The raw path string from a VDF file.
+
+    Returns:
+        bool: True if the path starts with two path separators.
+    """
+    normalized = raw.replace("/", "\\")
+    return normalized.startswith("\\\\")
+
+
+def read_library_folders(steam_root: Path, system: str | None = None) -> list[Path]:
     """
     Function: read_library_folders
     Description: Returns all existing library directories of a Steam root. The
         root itself is always the first entry; unmounted or missing libraries
         are skipped. A missing or broken libraryfolders.vdf only yields a warning.
+        At most 64 library entries are considered; on Windows UNC and device
+        paths are rejected.
 
     Args:
         steam_root (Path): Steam root directory.
+        system (str | None): Platform name; defaults to the current platform.
 
     Returns:
         list[Path]: Existing library roots without duplicates.
@@ -286,7 +316,17 @@ def read_library_folders(steam_root: Path) -> list[Path]:
         logger.warning("No libraryfolders.vdf found below %s", steam_root)
     if data is None:
         return libraries
-    for raw in _extract_library_paths(data):
+    windows = (system if system is not None else _system_name()) == "Windows"
+    raw_paths = _extract_library_paths(data)
+    if len(raw_paths) > _MAX_LIBRARIES:
+        logger.warning(
+            "Too many Steam libraries (%d); using the first %d", len(raw_paths), _MAX_LIBRARIES
+        )
+        raw_paths = raw_paths[:_MAX_LIBRARIES]
+    for raw in raw_paths:
+        if windows and _is_unc_or_device_path(raw):
+            logger.warning("Ignoring UNC or device Steam library %r", raw)
+            continue
         path = Path(raw)
         try:
             if not path.is_absolute() or not path.is_dir():

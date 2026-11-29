@@ -50,6 +50,7 @@ from crosspatch.ui.workers import Worker, run_in_background
 _LOG = logging.getLogger(__name__)
 
 SEARCH_DEBOUNCE_MS = 400
+NAV_THROTTLE_MS = 250
 PAGE_SIZE = 20
 MIN_SEARCH_LENGTH = 2
 MAX_SEARCH_LENGTH = 100
@@ -277,6 +278,7 @@ class BrowserController(QObject):
         *,
         pool: QThreadPool | None = None,
         debounce_ms: int = SEARCH_DEBOUNCE_MS,
+        throttle_ms: int = NAV_THROTTLE_MS,
         per_page: int = PAGE_SIZE,
         parent: QObject | None = None,
     ) -> None:
@@ -290,6 +292,9 @@ class BrowserController(QObject):
             show_sensitive (Callable[[], bool]): Returns the show_sensitive_content setting.
             pool (QThreadPool | None): Worker pool; None uses the global pool.
             debounce_ms (int): Search debounce in milliseconds.
+            throttle_ms (int): Minimum spacing of page and category requests in
+                milliseconds; the first request runs at once, requests arriving
+                during the interval are merged into one trailing request.
             per_page (int): Page size for non-featured lists.
             parent (QObject | None): Qt parent.
 
@@ -326,6 +331,11 @@ class BrowserController(QObject):
         self._timer.setInterval(debounce_ms)
         self._timer.timeout.connect(self._apply_search)
         self._pending_search = ""
+        self._nav_timer = QTimer(self)
+        self._nav_timer.setSingleShot(True)
+        self._nav_timer.setInterval(throttle_ms)
+        self._nav_timer.timeout.connect(self._on_nav_timer)
+        self._pending_page: int | None = None
 
     # ----- properties -------------------------------------------------
 
@@ -715,6 +725,7 @@ class BrowserController(QObject):
         """
         Function: BrowserController.setCategory
         Description: Filters by a category (combined with the search); -1 clears it.
+            The reload is throttled (250 ms), the selection itself applies at once.
 
         Args:
             category_id (int): Category id or -1 for all.
@@ -729,13 +740,15 @@ class BrowserController(QObject):
             return
         self._category_id = new
         self.queryChanged.emit()
-        self._load_page(1)
+        self._throttled_load(1)
 
     @Slot(int)
     def goToPage(self, page: int) -> None:  # noqa: N802
         """
         Function: BrowserController.goToPage
-        Description: Loads another page, clamped to 1..pageCount.
+        Description: Loads another page, clamped to 1..pageCount. Rapid calls are
+            throttled: the first runs at once, later ones within 250 ms are merged
+            into a single trailing request for the last wanted page.
 
         Args:
             page (int): Wanted 1-based page.
@@ -745,8 +758,10 @@ class BrowserController(QObject):
         """
         upper = max(self._page_count, 1)
         target = min(max(page, 1), upper)
-        if target != self._page:
-            self._load_page(target)
+        if target == self._page:
+            self._pending_page = None
+            return
+        self._throttled_load(target)
 
     @Slot()
     def nextPage(self) -> None:  # noqa: N802
@@ -760,7 +775,8 @@ class BrowserController(QObject):
         Returns:
             None
         """
-        self.goToPage(self._page + 1)
+        base = self._pending_page if self._pending_page is not None else self._page
+        self.goToPage(base + 1)
 
     @Slot()
     def previousPage(self) -> None:  # noqa: N802
@@ -774,7 +790,8 @@ class BrowserController(QObject):
         Returns:
             None
         """
-        self.goToPage(self._page - 1)
+        base = self._pending_page if self._pending_page is not None else self._page
+        self.goToPage(base - 1)
 
     @Slot()
     def retry(self) -> None:
@@ -822,7 +839,7 @@ class BrowserController(QObject):
     def close(self) -> None:
         """
         Function: BrowserController.close
-        Description: Stops the debounce timer and discards all pending results.
+        Description: Stops the debounce and throttle timers and discards all pending results.
 
         Args:
             None
@@ -832,6 +849,8 @@ class BrowserController(QObject):
         """
         self._closed = True
         self._timer.stop()
+        self._nav_timer.stop()
+        self._pending_page = None
         self._gen += 1
         self._cat_gen += 1
 
@@ -894,6 +913,46 @@ class BrowserController(QObject):
             BrowseSource: Active source object.
         """
         return self._sources[self._source_id]
+
+    def _throttled_load(self, page: int) -> None:
+        """
+        Function: BrowserController._throttled_load
+        Description: Loads a page immediately unless another navigation request
+            started less than the throttle interval ago and is still loading; in
+            that case only the last wanted page is remembered and loaded when
+            the interval ends.
+
+        Args:
+            page (int): 1-based page.
+
+        Returns:
+            None
+        """
+        if self._closed:
+            return
+        if self._nav_timer.isActive() and self._state == STATE_LOADING:
+            self._pending_page = page
+            return
+        self._load_page(page)
+        self._nav_timer.start()
+
+    def _on_nav_timer(self) -> None:
+        """
+        Function: BrowserController._on_nav_timer
+        Description: Runs the merged trailing page request, if any, and restarts
+            the throttle interval.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        page = self._pending_page
+        if page is None or self._closed:
+            return
+        self._load_page(page)
+        self._nav_timer.start()
 
     def _apply_search(self) -> None:
         """
@@ -966,6 +1025,7 @@ class BrowserController(QObject):
         """
         if self._closed:
             return
+        self._pending_page = None
         self._gen += 1
         gen = self._gen
         if self._worker is not None:

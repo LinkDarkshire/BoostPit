@@ -23,6 +23,9 @@ _DL_PATH = re.compile(r"/(mmdl|dl)/([0-9]+)")
 _ITEM_ID = re.compile(r"[0-9]{1,10}")
 _PAGE_PATH = re.compile(r"/(mods|wips|sounds|sprays|maps|guis|tools)/([0-9]{1,10})/?")
 _DOUBLED_PREFIX = re.compile(r"(?i)https://(?:www\.)?gamebanana\.com/(?=https://)")
+_FILES_PATH = re.compile(r"[A-Za-z0-9._/%-]+")
+_ENCODED_DOT_SLASH = re.compile(r"(?i)%2[ef]")
+MAX_URL_LENGTH = 2048
 _CONTROL_CHARS = re.compile(r"[\x00-\x20\x7f]")
 _TYPE_BY_LOWER = {t.lower(): t for t in ONECLICK_KNOWN_TYPES}
 _TYPE_BY_PLURAL = {t.lower() + "s": t for t in ONECLICK_KNOWN_TYPES}
@@ -116,13 +119,43 @@ def _split_host_path(url: str) -> tuple[str, str, str, str, str] | None:
     return parts.scheme.lower(), parts.netloc.lower(), parts.path, parts.query, parts.fragment
 
 
+def _is_safe_files_path(path: str, query: str, fragment: str) -> bool:
+    """
+    Function: _is_safe_files_path
+    Description: Checks the path of a files.gamebanana.com or filecacheNN URL:
+        only [A-Za-z0-9._/%-], no query or fragment, no encoded dot or slash
+        (%2e, %2f), no empty, "." or ".." segment before or after percent-decoding and no
+        backslash or control character after decoding.
+
+    Args:
+        path (str): URL path.
+        query (str): URL query.
+        fragment (str): URL fragment.
+
+    Returns:
+        bool: True if the path is acceptable.
+    """
+    if query or fragment or not path or path == "/":
+        return False
+    if _FILES_PATH.fullmatch(path) is None or _ENCODED_DOT_SLASH.search(path):
+        return False
+    decoded = unquote(path)
+    if "\\" in decoded or _CONTROL_CHARS.search(decoded.replace(" ", "")):
+        return False
+    for segments in (path.split("/")[1:], decoded.split("/")[1:]):
+        if any(seg in ("", ".", "..") for seg in segments):
+            return False
+    return True
+
+
 def is_allowed_download_url(url: str, *, redirect: bool = False) -> bool:
     """
     Function: is_allowed_download_url
     Description: Checks that a download URL is https and points to GameBanana
         (/mmdl/<id> or /dl/<id> on gamebanana.com / www.gamebanana.com, or
-        any path on files.gamebanana.com). Hosts filecacheNN.gamebanana.com
-        (ARCHITECTURE 5.9.5, ADR-033) are accepted only as redirect targets.
+        a restricted path on files.gamebanana.com, see _is_safe_files_path).
+        Hosts filecacheNN.gamebanana.com (ARCHITECTURE 5.9.5, ADR-033) are
+        accepted only as redirect targets.
 
     Args:
         url (str): URL to check.
@@ -139,7 +172,7 @@ def is_allowed_download_url(url: str, *, redirect: bool = False) -> bool:
     if scheme != "https":
         return False
     if netloc == _FILES_HOST or (redirect and FILECACHE_HOST_RE.fullmatch(netloc)):
-        return bool(path) and path != "/" and ".." not in path.split("/")
+        return _is_safe_files_path(path, query, fragment)
     if netloc in _GB_HOSTS:
         return _DL_PATH.fullmatch(path) is not None and not query and not fragment
     return False
@@ -284,10 +317,13 @@ def parse_oneclick_url(url: str) -> OneClickRequest:
 
     Raises:
         OneClickUrlError: If the URL is malformed, not from GameBanana, or of
-            an uninstallable item type (carries a user_hint).
+            an uninstallable item type, or longer than 2048 characters
+            (carries a user_hint).
     """
     if not isinstance(url, str):
         raise _fail("1-Click URL is not a string")
+    if len(url) > MAX_URL_LENGTH:
+        raise _fail("1-Click URL is too long")
     text = url.strip().strip("\"'").strip()
     if not text.lower().startswith(_SCHEME):
         raise _fail("Unknown URL scheme")

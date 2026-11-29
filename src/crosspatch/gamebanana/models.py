@@ -622,7 +622,8 @@ def _is_sensitive(raw: Mapping[str, Any]) -> bool:
     """
     Function: _is_sensitive
     Description: Decides whether an item is sensitive (content ratings present
-        or initial visibility other than "show").
+        as a non-empty mapping or non-empty list, or initial visibility other
+        than "show").
 
     Args:
         raw (Mapping[str, Any]): Raw item.
@@ -635,7 +636,7 @@ def _is_sensitive(raw: Mapping[str, Any]) -> bool:
     return (
         raw.get("_bHasContentRatings") is True
         or (isinstance(visibility, str) and visibility != "show")
-        or bool(ratings and isinstance(ratings, Mapping))
+        or (isinstance(ratings, Mapping | list) and bool(ratings))
     )
 
 
