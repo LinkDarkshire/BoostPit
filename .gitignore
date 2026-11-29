@@ -187,3 +187,26 @@ cython_debug/
 #CrossPatch
 mod_manager_config.json
 mods/
+# Release/check tooling
+.venv-check/
+
+# .NET build output (CrossPatchParser)
+tools/CrossPatchParser/bin/
+tools/CrossPatchParser/obj/
+/tools/CrossPatchParser.Tests/
+
+# Local-only: not needed to build CrossPatch (kept out of the repository)
+/tests/
+/scripts/
+/docs/
+/.claude/
+/CLAUDE.md
+/kanban/
+# Third-party binaries you can obtain yourself (e.g. UnRAR from rarlab.com)
+/src/crosspatch/assets/UnRAR.exe
+/tools/spikes/
+
+# Third-party artifacts fetched at build time (ADR-030, T-061)
+/src/crosspatch/assets/fonts/
+/build/
+.part-*

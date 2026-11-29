@@ -1,0 +1,119 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "crosspatch"
+dynamic = ["version"]
+description = "Mod manager for Sonic Racing CrossWorlds (Linux and Windows)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "GPL-3.0-only"
+dependencies = [
+  "PySide6-Essentials>=6.8,<7",
+  "requests>=2.32",
+  "urllib3>=2.6.0",
+  "py7zr>=0.22",
+  "rarfile>=4.2",
+  "keyring>=25.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "ruff>=0.6",
+  "mypy>=1.11",
+  "pytest>=8.0",
+  "pytest-qt>=4.4",
+  "pytest-cov>=5.0",
+  "responses>=0.25",
+  "types-requests",
+]
+
+[project.gui-scripts]
+crosspatch = "crosspatch.app:main"
+
+[tool.setuptools.dynamic]
+version = {attr = "crosspatch.__version__"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["crosspatch*"]
+
+[tool.setuptools.package-data]
+crosspatch = ["assets/**/*", "i18n/*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+extend-exclude = [".venv-check", "docs", "tools", "kanban", "build", "dist"]
+
+[tool.ruff.format]
+# Code migrated 1:1 from v1.1.5 (T-001) is not reformatted; the list shrinks as tasks touch files.
+exclude = [
+  "src/crosspatch/legacy/*",
+  "src/crosspatch/ui/main_window.py",
+  "src/crosspatch/ui/dialogs/*",
+  "src/crosspatch/updater/windows_updater.py",
+  "src/crosspatch/core/profiles.py",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "PTH", "S", "D", "N"]
+# D205/D212 must stay off for the "Function:/Description:" docstring scheme.
+ignore = ["D205", "D212"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "D"]
+"scripts/**" = ["S603", "S607"]
+# Migrated v1.1.5 code (T-001): fully exempt for now; every task that touches a file removes it here.
+"src/crosspatch/legacy/**" = ["ALL"]
+"src/crosspatch/ui/main_window.py" = ["ALL"]
+"src/crosspatch/ui/dialogs/**" = ["ALL"]
+"src/crosspatch/updater/windows_updater.py" = ["ALL"]
+"src/crosspatch/core/profiles.py" = ["ALL"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+mypy_path = "src"
+packages = ["crosspatch"]
+
+[[tool.mypy.overrides]]
+module = [
+  "crosspatch.legacy.*",
+  "crosspatch.ui.main_window",
+  "crosspatch.ui.dialogs.*",
+  "crosspatch.updater.windows_updater",
+  "crosspatch.core.profiles",
+  "py7zr.*",
+  "rarfile.*",
+  "keyring.*",
+  "secretstorage.*",
+]
+ignore_errors = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers --cov=crosspatch --cov-report=term-missing --cov-fail-under=80"
+qt_api = "pyside6"
+markers = [
+  "live: talks to the real GameBanana API (deselected by default)",
+  "keyring: touches the real system keyring (deselected by default, needs CROSSPATCH_TEST_KEYRING=1)",
+]
+
+[tool.coverage.run]
+omit = [
+  "src/crosspatch/legacy/*",
+  "src/crosspatch/ui/main_window.py",
+  "src/crosspatch/ui/dialogs/*",
+  "src/crosspatch/ui/qml_app.py",
+  "src/crosspatch/updater/windows_updater.py",
+  "src/crosspatch/core/profiles.py",
+  "src/crosspatch/__main__.py",
+  "src/crosspatch/app.py",
+]
