@@ -9,7 +9,7 @@ import platform
 import subprocess  # noqa: S404 - the parser is started with an argument list only
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any, Literal, cast
 
@@ -35,6 +35,7 @@ _STATUSES = frozenset(
     {"ok", "empty", "encrypted", "unsupported_compression", "iostore_incomplete", "error"}
 )
 _READABLE = frozenset({"ok", "empty"})
+UE_ASSET_SUFFIXES = frozenset({".uasset", ".uexp", ".ubulk", ".uptnl"})
 _TARGET_FRAMEWORKS = ("net8.0", "net7.0")
 
 
@@ -60,6 +61,23 @@ class ArchiveReport:
     reason: str | None
     rel_path: str = ""
 
+    @property
+    def names_known(self) -> bool:
+        """
+        Function: ArchiveReport.names_known
+        Description: Tells whether the file name list of this archive is usable for the
+            conflict check (ok/empty, or unsupported compression with a filled list).
+
+        Args:
+            None
+
+        Returns:
+            bool: True if the file names are known.
+        """
+        return self.status in _READABLE or (
+            self.status == "unsupported_compression" and len(self.files) > 0
+        )
+
 
 @dataclass(frozen=True)
 class ParseReport:
@@ -79,7 +97,7 @@ class ParseReport:
     def readable(self) -> bool:
         """
         Function: ParseReport.readable
-        Description: Tells whether every archive could be read (status ok or empty).
+        Description: Tells whether the file names of every archive are known (see names_known).
 
         Args:
             None
@@ -99,9 +117,26 @@ class ParseReport:
             None
 
         Returns:
-            tuple[ArchiveReport, ...]: Archives with a status other than ok or empty.
+            tuple[ArchiveReport, ...]: Archives whose file names are not known.
         """
-        return tuple(a for a in self.archives if a.status not in _READABLE)
+        return tuple(a for a in self.archives if not a.names_known)
+
+    @property
+    def content_unverifiable(self) -> tuple[ArchiveReport, ...]:
+        """
+        Function: ParseReport.content_unverifiable
+        Description: Lists archives whose names are known but whose content is compressed
+            with an unsupported method (e.g. Oodle); names suffice for conflicts.
+
+        Args:
+            None
+
+        Returns:
+            tuple[ArchiveReport, ...]: Archives with status unsupported_compression and names.
+        """
+        return tuple(
+            a for a in self.archives if a.status == "unsupported_compression" and a.names_known
+        )
 
 
 @dataclass(frozen=True)
@@ -111,13 +146,19 @@ class ConflictResult:
     Description: Outcome of a conflict check between mods.
 
     Attributes:
-        conflicts (dict[str, tuple[str, ...]]): Game file path to the mods providing it.
+        conflicts (dict[str, tuple[str, ...]]): conflict_key to the sorted mod names.
         unchecked (dict[str, tuple[str, ...]]): Mod name to reasons why it could not be
             checked; such mods are never reported as conflict-free.
+        content_unchecked (dict[str, tuple[str, ...]]): Mod name to archive names whose
+            names were checked but whose content is unverifiable (unsupported compression).
+        conflict_files (dict[str, tuple[str, ...]]): conflict_key to the original paths
+            (for display).
     """
 
     conflicts: dict[str, tuple[str, ...]]
     unchecked: dict[str, tuple[str, ...]]
+    content_unchecked: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    conflict_files: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def _is_usable(path: Path, system: str) -> bool:
@@ -536,33 +577,78 @@ def pak_data_to_report(pak_data: object) -> ParseReport | None:
     return ParseReport(SCHEMA_VERSION, tuple(archives))
 
 
-def check_conflicts(mods: Mapping[str, ParseReport | None]) -> ConflictResult:
+def conflict_key(path: str) -> str:
+    """
+    Function: conflict_key
+    Description: Normalises a game file path for comparison between mods: forward slashes,
+        no leading slash, casefolded, and without an Unreal asset suffix (.uasset, .uexp,
+        .ubulk, .uptnl). Other suffixes (.acb, .awb, ...) stay part of the key.
+
+    Args:
+        path (str): Game file path as listed by the parser.
+
+    Returns:
+        str: The comparison key.
+    """
+    key = path.replace("\\", "/").lstrip("/").casefold()
+    slash = key.rfind("/")
+    dot = key.rfind(".")
+    if dot > slash + 1 and key[dot:] in UE_ASSET_SUFFIXES:
+        key = key[:dot]
+    return key
+
+
+def check_conflicts(
+    mods: Mapping[str, ParseReport | None],
+    *,
+    active_archives: Mapping[str, frozenset[str]] | None = None,
+) -> ConflictResult:
     """
     Function: check_conflicts
-    Description: Finds game files provided by more than one mod. A mod with unreadable
-        archives (or without any report) is listed as unchecked, never as conflict-free.
+    Description: Finds game files provided by more than one mod. Files are compared per mod
+        over its active archives (variants of one mod never conflict) via conflict_key.
+        A mod with archives of unknown names (or without any report) is listed as
+        unchecked, never as conflict-free.
 
     Args:
         mods (Mapping[str, ParseReport | None]): Mod name to its report; None = not analysed.
+        active_archives (Mapping[str, frozenset[str]] | None): Mod name to the rel_path
+            values of its active archives; a missing entry or None means all are active.
 
     Returns:
-        ConflictResult: Conflicts between readable archives plus the unchecked mods.
+        ConflictResult: Conflicts between mods plus unchecked and content-unverifiable mods.
     """
     unchecked: dict[str, tuple[str, ...]] = {}
+    content_unchecked: dict[str, tuple[str, ...]] = {}
     providers: dict[str, list[str]] = {}
+    originals: dict[str, set[str]] = {}
     for mod, report in mods.items():
         if report is None:
             unchecked[mod] = ("not analysed",)
             continue
-        if report.unreadable:
+        active = active_archives.get(mod) if active_archives is not None else None
+        archives = tuple(a for a in report.archives if active is None or a.rel_path in active)
+        bad = tuple(a for a in archives if not a.names_known)
+        if bad:
             unchecked[mod] = tuple(
-                f"{a.name}: {a.status}" + (f" ({a.reason})" if a.reason else "")
-                for a in report.unreadable
+                f"{a.name}: {a.status}" + (f" ({a.reason})" if a.reason else "") for a in bad
             )
-        for path in {f for a in report.archives for f in a.files}:
-            providers.setdefault(path, []).append(mod)
-    conflicts = {p: tuple(m) for p, m in providers.items() if len(m) > 1}
-    return ConflictResult(conflicts, unchecked)
+        unverifiable = tuple(
+            a.name for a in archives if a.status == "unsupported_compression" and a.names_known
+        )
+        if unverifiable:
+            content_unchecked[mod] = unverifiable
+        keys: dict[str, str] = {}
+        for a in archives:
+            if a.names_known:
+                for f in a.files:
+                    keys.setdefault(conflict_key(f), f)
+        for key, original in keys.items():
+            providers.setdefault(key, []).append(mod)
+            originals.setdefault(key, set()).add(original)
+    conflicts = {k: tuple(sorted(m)) for k, m in providers.items() if len(m) > 1}
+    conflict_files = {k: tuple(sorted(originals[k])) for k in conflicts}
+    return ConflictResult(conflicts, unchecked, content_unchecked, conflict_files)
 
 
 def _read_info(info_path: Path) -> dict[str, Any]:

@@ -861,7 +861,7 @@ def check_mod_conflicts(mod_name, mod_info, cfg, profile_data, active_paks=None)
             if not any(pak_path.endswith(p) for p in active_paks):
                 continue
         for file_path in pak.get("files", []):
-            this_mod_files[file_path] = pak_name
+            this_mod_files.setdefault(PakInspector.conflict_key(file_path), (file_path, pak_name))
 
     # Compare against other enabled mods
     for other in other_enabled_mods:
@@ -881,20 +881,22 @@ def check_mod_conflicts(mod_name, mod_info, cfg, profile_data, active_paks=None)
                 continue
 
             for fp in pak.get("files", []):
-                if fp in this_mod_files:
+                key = PakInspector.conflict_key(fp)
+                if key in this_mod_files:
                     # If the user previously chose to ignore conflicts between these two mods,
                     # skip reporting this pair. This check is now more precise.
                     if is_conflict_ignored(mod_name, other):
                         continue
 
                     # Record structured provider info: (provider_mod, other_pak_name)
-                    conflicts.setdefault(fp, [])
+                    this_path, this_pak_name = this_mod_files[key]
+                    conflicts.setdefault(this_path, [])
                     provider_tuple = (other, other_pak_name)
-                    this_tuple = (mod_name, this_mod_files[fp])
-                    if provider_tuple not in conflicts[fp]:
-                        conflicts[fp].append(provider_tuple)
-                    if this_tuple not in conflicts[fp]:
-                        conflicts[fp].append(this_tuple)
+                    this_tuple = (mod_name, this_pak_name)
+                    if provider_tuple not in conflicts[this_path]:
+                        conflicts[this_path].append(provider_tuple)
+                    if this_tuple not in conflicts[this_path]:
+                        conflicts[this_path].append(this_tuple)
 
     return conflicts
 
