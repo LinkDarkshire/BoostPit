@@ -9,6 +9,9 @@ Text {
     // Name of the style in Theme.typeStyles (display, h1, h2, cardTitle, button, body, ...).
     property string typeStyle: "body"
 
+    // Plain text by default: API-provided strings must never be interpreted as markup.
+    // Rich text has to be requested explicitly with textFormat: Text.RichText.
+    textFormat: Text.PlainText
     color: Theme.colors.textPrimary
     font.family: Theme.typeStyles[root.typeStyle].family
     font.pixelSize: Theme.typeStyles[root.typeStyle].pixelSize

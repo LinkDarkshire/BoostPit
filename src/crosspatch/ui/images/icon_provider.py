@@ -20,8 +20,8 @@ _LOG = logging.getLogger(__name__)
 DEFAULT_ICON_SIZE: Final = 24
 MAX_ICON_SIZE: Final = 256
 MAX_CACHE_ENTRIES: Final = 256
-_COLOR_RE: Final = re.compile(r"^[0-9A-Fa-f]{6}$")
-_NAME_RE: Final = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+_COLOR_RE: Final = re.compile(r"[0-9A-Fa-f]{6}")
+_NAME_RE: Final = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
 def icons_dir() -> Path:
@@ -51,7 +51,7 @@ def _discover_icon_names(directory: Path) -> frozenset[str]:
     """
     if not directory.is_dir():
         return frozenset()
-    return frozenset(p.stem for p in directory.glob("*.svg") if _NAME_RE.match(p.stem))
+    return frozenset(p.stem for p in directory.glob("*.svg") if _NAME_RE.fullmatch(p.stem))
 
 
 ICON_NAMES: Final[frozenset[str]] = _discover_icon_names(icons_dir())
@@ -136,7 +136,7 @@ class IconProvider(QQuickImageProvider):
         name, _, query = image_id.partition("?")
         values = parse_qs(query).get("color", [])
         color = values[0] if values else ""
-        if not _COLOR_RE.match(color):
+        if not _COLOR_RE.fullmatch(color):
             color = TOKENS.color.text_primary[1:]
         return name.strip("/"), color.upper()
 

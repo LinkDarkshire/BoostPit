@@ -22,6 +22,8 @@ Rectangle {
         {key: "other6", text: "Voices"},
         {key: "none", text: "Uncategorized"}
     ]
+    // Optional QAbstractItemModel for the CpTreeView sample (set from Python).
+    property var treeModel: null
     readonly property var buttonVariants: ["secondary", "primary", "accentOutline", "danger", "ghost"]
     readonly property var buttonStates: ["", "hover", "pressed", "focus", "disabled"]
     readonly property var iconNames: ["search", "refresh", "save", "launch", "install", "update", "delete", "edit", "folder-open", "settings", "filter", "sort", "view-grid", "view-list", "close", "check", "chevron-left", "chevron-right", "chevron-down", "external-link", "drag-handle", "more", "info", "warning", "error", "question", "success", "offline", "like", "eye", "download", "type-pak", "type-ue4ss", "cat-skin", "cat-hud", "cat-track", "cat-sound", "cat-other"]
@@ -286,6 +288,180 @@ Rectangle {
                     }
                 }
             }
+        }
+
+        CpText {
+            text: "Inputs: text field, search field, text area, combo box, spin box, check boxes"
+            typeStyle: "h2"
+        }
+
+        Flow {
+            width: parent.width
+            spacing: Theme.metrics.spaceL
+
+            CpTextField {
+                width: 200
+                placeholderText: "Text field"
+            }
+            CpTextField {
+                width: 200
+                text: "With text"
+            }
+            CpTextField {
+                width: 200
+                text: "Disabled"
+                enabled: false
+            }
+            CpSearchField {
+                width: 220
+                text: "neon"
+            }
+            CpComboBox {
+                width: 160
+                model: ["First", "Second", "Third"]
+            }
+            CpSpinBox {
+                value: 4
+            }
+            CpCheckBox {
+                text: "Checked"
+                checked: true
+            }
+            CpCheckBox {
+                text: "Unchecked"
+            }
+            CpCheckBox {
+                text: "Disabled"
+                enabled: false
+            }
+        }
+
+        CpTextArea {
+            width: 420
+            placeholderText: "Text area"
+        }
+
+        CpText {
+            text: "List, tree, progress, menu, tooltip"
+            typeStyle: "h2"
+        }
+
+        Row {
+            spacing: Theme.metrics.spaceL
+
+            CpListView {
+                id: sampleList
+
+                width: 240
+                height: 4 * Theme.metrics.rowH
+                model: ["Installed mods", "Browse mods", {text: "Settings"}, "Credits", "Fifth entry", "Sixth entry"]
+                currentIndex: 1
+            }
+
+            CpTreeView {
+                visible: root.treeModel !== null
+                width: 240
+                height: 4 * Theme.metrics.rowH
+                model: root.treeModel
+            }
+
+            Column {
+                spacing: Theme.metrics.spaceM
+                width: 240
+
+                CpProgressBar {
+                    width: parent.width
+                    from: 0
+                    to: 1
+                    value: 0.6
+                }
+                CpProgressBar {
+                    width: parent.width
+                    indeterminate: true
+                }
+                CpButton {
+                    text: "Menu"
+                    iconName: "more"
+                    onClicked: sampleMenu.popup()
+
+                    CpMenu {
+                        id: sampleMenu
+
+                        CpMenuItem {
+                            text: "Edit"
+                            iconName: "edit"
+                        }
+                        CpMenuItem {
+                            text: "Checked entry"
+                            checkable: true
+                            checked: true
+                        }
+                        CpMenuItem {
+                            text: "Delete"
+                            iconName: "delete"
+                            destructive: true
+                        }
+                    }
+                }
+                CpButton {
+                    id: tipButton
+
+                    text: "Hover for tooltip"
+                    variant: "ghost"
+
+                    CpToolTip {
+                        visible: tipButton.hovered
+                        text: "Tooltip text (plain)"
+                    }
+                }
+            }
+
+            EmptyState {
+                width: 300
+                height: 200
+                iconName: "offline"
+                title: "You are offline"
+                text: "Check your connection and try again."
+                actionText: "Retry"
+            }
+        }
+
+        CpText {
+            text: "Dialogs"
+            typeStyle: "h2"
+        }
+
+        Row {
+            spacing: Theme.metrics.spaceM
+
+            CpButton {
+                text: "CpDialog"
+                onClicked: sampleDialog.open()
+            }
+            CpButton {
+                text: "Message"
+                onClicked: sampleMessage.showMessage("warning", "Careful", "Something needs your attention.", "details line 1\ndetails line 2")
+            }
+            CpButton {
+                text: "Question"
+                onClicked: sampleMessage.showQuestion("gallery", "Delete mod?", "This cannot be undone.", ["Delete", "Keep"])
+            }
+        }
+
+        CpDialog {
+            id: sampleDialog
+
+            title: "Sample dialog"
+            iconName: "settings"
+
+            CpTextField {
+                width: parent.width
+                placeholderText: "Name"
+            }
+        }
+
+        MessageDialog {
+            id: sampleMessage
         }
 
         CpText {

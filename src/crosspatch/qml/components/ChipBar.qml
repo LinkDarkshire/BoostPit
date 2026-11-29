@@ -142,23 +142,15 @@ Control {
         }
     }
 
-    Menu {
+    CpMenu {
         id: overflowMenu
 
         objectName: "overflowMenu"
 
-        background: Rectangle {
-            implicitWidth: Theme.metrics.cardMinW
-            radius: Theme.metrics.radiusM
-            color: Theme.colors.bgOverlay
-            border.width: Theme.metrics.borderPx
-            border.color: Theme.colors.borderSubtle
-        }
-
         Repeater {
             model: root.overflowItems
 
-            MenuItem {
+            CpMenuItem {
                 id: menuItem
 
                 required property var modelData
@@ -166,19 +158,6 @@ Control {
                 text: menuItem.modelData.text
                 highlighted: menuItem.modelData.key === root.currentKey
                 onTriggered: root.select(menuItem.modelData.key)
-
-                contentItem: CpText {
-                    text: menuItem.text
-                    typeStyle: "body"
-                    color: menuItem.highlighted ? Theme.colors.gold400 : Theme.colors.textPrimary
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
-                }
-
-                background: Rectangle {
-                    implicitHeight: Theme.metrics.rowH
-                    color: menuItem.hovered ? Theme.colors.bgCardHover : Qt.alpha(Theme.colors.bgBase, 0)
-                }
             }
         }
     }
