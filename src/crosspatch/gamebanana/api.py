@@ -22,9 +22,11 @@ from crosspatch.gamebanana.models import (
     ItemType,
     ListQuery,
     Page,
+    RemoteVersion,
     SortOrder,
     parse_category,
     parse_detail,
+    parse_remote_version,
     parse_summary,
 )
 
@@ -37,6 +39,25 @@ TTL_LIST = 2 * 60
 TTL_PROFILE = 10 * 60
 TTL_CATEGORIES = 24 * 60 * 60
 _ALLOWED_MODELS = frozenset(t.value for t in BROWSABLE_TYPES)
+
+
+def _version_properties(type_name: str) -> str:
+    """
+    Function: _version_properties
+    Description: Builds the _csvProperties value for the version request. Only
+        Mod items know _sVersion; Sound and WiP answer 400 UNKNOWN_PROPERTY
+        if it is requested (verified 2026-11-29).
+
+    Args:
+        type_name (str): Validated item type.
+
+    Returns:
+        str: Comma separated property names.
+    """
+    props = ["_sName", "_tsDateUpdated", "_tsDateModified", "_aFiles"]
+    if type_name == ItemType.MOD.value:
+        props.insert(1, "_sVersion")
+    return ",".join(props)
 
 
 class GameBananaApi:
@@ -171,6 +192,34 @@ class GameBananaApi:
         if not isinstance(data, Mapping):
             raise ApiError("ProfilePage response is not an object")
         return parse_detail(data, type_name)
+
+    def get_update_info(self, item_type: str, item_id: int) -> RemoteVersion:
+        """
+        Function: GameBananaApi.get_update_info
+        Description: Loads version, update time and current file list of an item
+            for update checks (ADR-032) with one request. Never cached.
+
+        Args:
+            item_type (str): "Mod", "Sound" or "Wip".
+            item_id (int): Item id.
+
+        Returns:
+            RemoteVersion: Version data; invalid file entries are skipped.
+
+        Raises:
+            ValueError: If the type is not browsable or the id is not positive.
+            NetworkError: If GameBanana cannot be reached.
+            ApiError: On HTTP errors or unparsable responses.
+        """
+        type_name = _check_type(item_type)
+        _check_id(item_id)
+        data = self._client.get_json(
+            f"{type_name}/{item_id}",
+            {"_csvProperties": _version_properties(type_name)},
+        )
+        if not isinstance(data, Mapping):
+            raise ApiError("Version response is not an object")
+        return parse_remote_version(data)
 
     def get_version_info(self, item_type: str, item_id: int) -> tuple[str | None, int | None]:
         """

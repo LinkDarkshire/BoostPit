@@ -13,7 +13,7 @@ from typing import Protocol
 import requests
 
 from ..errors import GameBananaError, NetworkError
-from ..gamebanana.models import BROWSABLE_TYPES
+from ..gamebanana.models import BROWSABLE_TYPES, RemoteVersion
 from ..gamebanana.oneclick import parse_gb_page_url
 from .gb_install_flow import ItemApi, download_and_install
 from .installer import InstallResult
@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 MAX_CONSECUTIVE_NETWORK_ERRORS = 3
 _ALLOWED_TYPES = {t.value for t in BROWSABLE_TYPES}
+_MAX_VERSION_DIGITS = 18
 _NON_VERSION_CHARS = re.compile(r"[^0-9.]")
 
 
@@ -38,7 +39,8 @@ class UpdateInfo:
         item_id (int): GameBanana item id.
         local_version (str): Installed version.
         remote_version (str | None): Version on GameBanana, None if not given.
-        remote_date (int | None): Last update time on GameBanana (Unix seconds).
+        remote_date (int | None): Upload time of the newest file when a newer file
+            triggered the update, otherwise the item's last update time (Unix seconds).
         name (str): Display name of the mod.
         page_url (str): Public page URL of the item.
     """
@@ -82,17 +84,17 @@ class _Api(ItemApi, Protocol):
         None
     """
 
-    def get_version_info(self, item_type: str, item_id: int) -> tuple[str | None, int | None]:
+    def get_update_info(self, item_type: str, item_id: int) -> RemoteVersion:
         """
-        Function: _Api.get_version_info
-        Description: Returns version and update time of an item.
+        Function: _Api.get_update_info
+        Description: Returns version, update time and current files of an item.
 
         Args:
             item_type (str): Item type.
             item_id (int): Item id.
 
         Returns:
-            tuple[str | None, int | None]: (_sVersion, _tsDateUpdated).
+            RemoteVersion: Remote version data.
         """
         raise NotImplementedError
 
@@ -101,6 +103,7 @@ def _version_numbers(version: str | None) -> list[int]:
     """
     Function: _version_numbers
     Description: Extracts the numeric parts of a version string ("v1.2-beta" -> [1, 2]).
+        Each part is limited to 18 digits so that hostile input cannot make int() fail.
 
     Args:
         version (str | None): Version string.
@@ -109,7 +112,7 @@ def _version_numbers(version: str | None) -> list[int]:
         list[int]: Numeric parts without trailing zeros.
     """
     cleaned = _NON_VERSION_CHARS.sub("", version or "")
-    nums = [int(p) for p in cleaned.split(".") if p.isdigit()]
+    nums = [int(p[:_MAX_VERSION_DIGITS]) for p in cleaned.split(".") if p.isdigit()]
     while nums and nums[-1] == 0:
         nums.pop()
     return nums
@@ -182,16 +185,15 @@ def check_updates(
 ) -> dict[str, UpdateInfo]:
     """
     Function: check_updates
-    Description: Compares installed mods with GameBanana. A mod has an update if
-        the remote version is newer, or if the version is equal but the remote
-        update time is later than the installed file's date. Mods without a
+    Description: Compares installed mods with GameBanana using has_update
+        (ADR-032, version and file list). Mods without a
         GameBanana origin are skipped. An error on one mod does not stop the
         others; after several network errors in a row the check stops (offline).
         The API client enforces the request rate limit.
 
     Args:
         mods (Iterable[ModInfo]): Installed mods.
-        api (_Api): GameBanana API (needs get_version_info).
+        api (_Api): GameBanana API (needs get_update_info).
         cancel (threading.Event | None): Set to stop the check early.
         on_error (Callable[[str, Exception], None] | None): Called with
             (folder name, exception) for each failed mod.
@@ -207,10 +209,10 @@ def check_updates(
         if cancel is not None and cancel.is_set():
             break
         try:
-            version, updated = api.get_version_info(item_type, item_id)
+            remote = api.get_update_info(item_type, item_id)
             network_failures = 0
         except (GameBananaError, ValueError, requests.RequestException) as exc:
-            logger.warning("Update check failed for %s: %s", mod.folder_name, exc)
+            logger.warning("Update check failed for %r: %r", mod.folder_name, exc)
             if on_error is not None:
                 on_error(mod.folder_name, exc)
             network_failures = network_failures + 1 if isinstance(exc, NetworkError) else 0
@@ -221,39 +223,84 @@ def check_updates(
         finally:
             if progress is not None:
                 progress(done, len(candidates))
-        if _has_update(mod, version, updated):
+        try:
+            update_found = has_update(mod, remote)
+        except Exception as exc:  # noqa: BLE001 - one bad mod must not stop the run
+            logger.warning("Update rule failed for %r: %r", mod.folder_name, exc)
+            continue
+        if update_found:
             result[mod.folder_name] = UpdateInfo(
                 folder_name=mod.folder_name,
                 item_type=item_type,
                 item_id=item_id,
                 local_version=mod.version,
-                remote_version=version,
-                remote_date=updated,
+                remote_version=remote.version,
+                remote_date=_remote_date(mod, remote),
                 name=mod.name,
                 page_url=f"https://gamebanana.com/{item_type.lower()}s/{item_id}",
             )
     return result
 
 
-def _has_update(mod: ModInfo, version: str | None, updated: int | None) -> bool:
+def _newest_file_date(remote: RemoteVersion) -> int | None:
     """
-    Function: _has_update
-    Description: Decides whether the remote data means an update for the mod.
+    Function: _newest_file_date
+    Description: Returns the upload time of the newest current file.
+
+    Args:
+        remote (RemoteVersion): Remote version data.
+
+    Returns:
+        int | None: Newest _tsDateAdded, None if there are no files.
+    """
+    return max((f.date_added for f in remote.files), default=None)
+
+
+def has_update(mod: ModInfo, remote: RemoteVersion) -> bool:
+    """
+    Function: has_update
+    Description: Decides whether the remote data means an update for the mod,
+        following the rule table of ARCHITEKTUR 5.8.1 (ADR-032). _tsDateUpdated
+        never decides. Never raises.
 
     Args:
         mod (ModInfo): Installed mod.
-        version (str | None): Remote version.
-        updated (int | None): Remote update time (Unix seconds).
+        remote (RemoteVersion): Remote version data.
 
     Returns:
         bool: True if an update is available.
     """
-    if is_newer_version(mod.version, version):
+    if is_newer_version(mod.version, remote.version):
         return True
-    if not _same_version(mod.version, version):
+    if not _same_version(mod.version, remote.version):
         return False
-    file_date = mod.gb.file_date if mod.gb is not None else None
-    return file_date is not None and updated is not None and updated > file_date
+    gb = mod.gb
+    newest = _newest_file_date(remote)
+    if gb is None or gb.file_date is None or newest is None or newest <= gb.file_date:
+        return False
+    if gb.file_id is None:
+        return True
+    return all(f.file_id != gb.file_id for f in remote.files)
+
+
+def _remote_date(mod: ModInfo, remote: RemoteVersion) -> int | None:
+    """
+    Function: _remote_date
+    Description: Picks the date shown for an update: the newest file date if a
+        newer file triggered it (rules 5 and 7), otherwise the item update time.
+
+    Args:
+        mod (ModInfo): Installed mod.
+        remote (RemoteVersion): Remote version data.
+
+    Returns:
+        int | None: Unix seconds, or None.
+    """
+    if not is_newer_version(mod.version, remote.version):
+        newest = _newest_file_date(remote)
+        if newest is not None:
+            return newest
+    return remote.date_updated
 
 
 def apply_update(

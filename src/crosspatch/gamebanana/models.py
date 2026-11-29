@@ -221,6 +221,95 @@ class GBFile:
 
 
 @dataclass(frozen=True)
+class RemoteFile:
+    """
+    Class: RemoteFile
+    Description: A current (non-archived) file of an item, as needed for the
+        update check.
+
+    Attributes:
+        file_id (int): File id (_aFiles[]._idRow).
+        date_added (int): Upload time in Unix seconds (_aFiles[]._tsDateAdded).
+    """
+
+    file_id: int
+    date_added: int
+
+
+@dataclass(frozen=True)
+class RemoteVersion:
+    """
+    Class: RemoteVersion
+    Description: Version data of an item for update checks (ADR-032).
+
+    Attributes:
+        version (str | None): _sVersion; None if missing or empty.
+        date_updated (int | None): _tsDateUpdated, display only.
+        files (tuple[RemoteFile, ...]): Current files (_aFiles) with valid values.
+    """
+
+    version: str | None
+    date_updated: int | None
+    files: tuple[RemoteFile, ...]
+
+
+MAX_VERSION_LENGTH = 64
+MAX_REMOTE_FILES = 500
+
+
+def _strict_int(value: Any) -> int | None:
+    """
+    Function: _strict_int
+    Description: Returns the value only if it is a real int (no bool, no string).
+
+    Args:
+        value (Any): Raw value.
+
+    Returns:
+        int | None: The integer, or None.
+    """
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    return None
+
+
+def parse_remote_version(raw: Mapping[str, Any]) -> RemoteVersion:
+    """
+    Function: parse_remote_version
+    Description: Parses the version response of an item defensively. The version is
+        cut to 64 characters and at most 500 file entries are read. The API
+        also lists archived files in _aFiles; those (_bIsArchived) are skipped. File entries
+        without a positive integer _idRow or a non-negative integer _tsDateAdded
+        are skipped.
+
+    Args:
+        raw (Mapping[str, Any]): Decoded JSON object.
+
+    Returns:
+        RemoteVersion: The parsed version data.
+    """
+    version = raw.get("_sVersion")
+    files: list[RemoteFile] = []
+    raw_files = raw.get("_aFiles")
+    if isinstance(raw_files, list):
+        for entry in raw_files[:MAX_REMOTE_FILES]:
+            if not isinstance(entry, Mapping) or entry.get("_bIsArchived") is True:
+                continue
+            file_id = _strict_int(entry.get("_idRow"))
+            added = _strict_int(entry.get("_tsDateAdded"))
+            if file_id is None or file_id <= 0 or added is None or added < 0:
+                continue
+            files.append(RemoteFile(file_id, added))
+    return RemoteVersion(
+        version=version.strip()[:MAX_VERSION_LENGTH]
+        if isinstance(version, str) and version.strip()
+        else None,
+        date_updated=_strict_int(raw.get("_tsDateUpdated")),
+        files=tuple(files),
+    )
+
+
+@dataclass(frozen=True)
 class GBItemDetail:
     """
     Class: GBItemDetail

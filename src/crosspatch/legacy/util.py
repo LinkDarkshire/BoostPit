@@ -406,20 +406,10 @@ def fetch_remote_version():
         return None
 
 def is_newer_version(local, remote):
-    # Ensure we're not comparing None or empty strings
-    local = local or "0"
-    remote = remote or "0"
+    """Delegates to the shared rule in core.updates (single source of truth)."""
+    from ..core.updates import is_newer_version as _is_newer
 
-    def to_nums(v):
-        # Clean the version string: remove leading 'v' and any other non-numeric/non-dot characters
-        # This handles versions like 'v1.0', '1.0-beta', etc.
-        cleaned_v = re.sub(r'[^0-9.]', '', str(v))
-        return [int(x) for x in cleaned_v.split(".") if x.isdigit()]
-    lv, rv = to_nums(local), to_nums(remote) # No need to check for None here anymore
-    length = max(len(lv), len(rv))
-    lv += [0] * (length - len(lv))
-    rv += [0] * (length - len(rv))
-    return rv > lv
+    return _is_newer(local, remote)
 
 def check_for_updates_pyside(parent_window):
     """Check for a newer release (hardened client) and notify the window via signal."""

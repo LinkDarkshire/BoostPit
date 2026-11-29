@@ -246,7 +246,7 @@ class CrossPatchWindow(QMainWindow):
     # Signal to handle protocol URL from a non-GUI thread
     protocol_url_received = Signal(str)
     # Signal to safely update UI after background mod update check
-    mod_update_check_finished = Signal(dict, bool)
+    mod_update_check_finished = Signal(dict, bool, str)  # updates, manual, problem: "", "offline", "error" or "busy"
     # Signal to trigger UI update after background mod processing (refresh/launch)
     mod_processing_finished = Signal(list, dict, bool, bool) # (new_priority_list, conflicts, launch_success, is_launch_operation)
     # Signal for app update check
@@ -314,6 +314,8 @@ class CrossPatchWindow(QMainWindow):
         # --- Final Setup and Background Tasks ---
         self.notebook.currentChanged.connect(self.on_tab_change)
         self.protocol_url_received.connect(self.handle_protocol_url)
+        self._update_check_lock = threading.Lock()  # at most one update check at a time
+        self._gb_client = None  # one shared GameBananaClient (and rate limiter) per window
         self.mod_update_check_finished.connect(self.on_mod_update_check_finished)
         self.mod_processing_finished.connect(self._on_mod_processing_finished)
         self.update_check_finished.connect(self.on_app_update_check_finished)
@@ -1213,31 +1215,63 @@ class CrossPatchWindow(QMainWindow):
             QMessageBox.critical(self, "Update Error", f"Could not get mod details or start update.\n\n{e}")
 
     def check_all_mod_updates(self, manual_check=False):
-        print("Checking all mods for updates...")
+        if not self._update_check_lock.acquire(blocking=False):
+            print("Update check already running, skipping.")
+            if manual_check:
+                self.mod_update_check_finished.emit({}, True, "busy")
+            return
         updates = {}
+        problem = ""
         try:
+            print("Checking all mods for updates...")
             from pathlib import Path
             from ..core.modinfo import read_mod_info as _read_info
             from ..core.updates import check_updates
             from ..gamebanana.api import GameBananaApi
             from ..gamebanana.client import GameBananaClient
 
+            if self._gb_client is None:
+                self._gb_client = GameBananaClient()  # public client, max. 5 requests/s
             mods_root = Path(self.cfg["mods_folder"])
             infos = [_read_info(mods_root / name) for name in Util.list_mod_folders(str(mods_root))]
-            api = GameBananaApi(GameBananaClient())  # public client, max. 5 requests/s
-            found = check_updates(infos, api)
+            errors = []
+            done = [0]
+            found = check_updates(
+                infos,
+                GameBananaApi(self._gb_client),
+                on_error=lambda n, e: errors.append(e),
+                progress=lambda d, t: done.__setitem__(0, d),
+            )
             updates = {folder: u.to_legacy_dict() for folder, u in found.items()}
+            # Failed only if at least one check failed and none succeeded.
+            if errors and done[0] - len(errors) <= 0:
+                from ..errors import NetworkError
+
+                offline = all(isinstance(e, NetworkError) for e in errors)
+                problem = "offline" if offline else "error"
         except Exception as e:
-            print(f"Update check failed: {e}")
+            print(f"Update check failed: {e!r}")
+            problem = "error"
+        finally:
+            self._update_check_lock.release()
 
         # Emit signal to update UI on the main thread
-        self.mod_update_check_finished.emit(updates, manual_check)
+        self.mod_update_check_finished.emit(updates, manual_check, problem)
 
-    def on_mod_update_check_finished(self, updates, manual_check):
+    def on_mod_update_check_finished(self, updates, manual_check, problem=""):
         """Slot to handle the results of the background mod update check."""
         # Only update the UI if the set of updates actually changed. This avoids
         # an unnecessary second Treeview refresh during startup when nothing
         # meaningful changed since the initial rendering.
+        if problem:
+            # Keep the previous result; tell the user only for manual checks.
+            if manual_check:
+                texts = {
+                    "busy": "Update check already running.",
+                    "offline": "Could not check for updates (offline?).",
+                }
+                QMessageBox.warning(self, "Update Check", texts.get(problem, "Update check failed."))
+            return
         if updates != self.updatable_mods:
             self.updatable_mods = updates
             self._update_treeview(preserve_selection=True)
