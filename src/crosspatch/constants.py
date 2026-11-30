@@ -9,8 +9,8 @@ APP_NAME: Final = "BoostPit"
 APP_SUBTITLE: Final = "Mod Manager for Sonic Racing CrossWorlds"
 # Desktop file ID, Wayland app ID and icon name.
 APP_ID: Final = "io.github.linkdarkshire.BoostPit"
-# Folder name under XDG/APPDATA/LOCALAPPDATA. Stays "CrossPatch" until T-089 (data takeover).
-APP_DIR_NAME: Final = "CrossPatch"
+# Folder name under XDG/APPDATA/LOCALAPPDATA.
+APP_DIR_NAME: Final = "BoostPit"
 APP_VERSION: Final = __version__  # never repeat the version as a literal
 STEAM_APP_ID: Final = 2486820
 GB_GAME_ID: Final = 21640
@@ -33,5 +33,9 @@ UE4SS_GB_URL: Final = "https://gamebanana.com/tools/20876"
 UE4SS_PROTON_LAUNCH_OPTION: Final = 'WINEDLLOVERRIDES="dwmapi=n,b" %command%'
 KEYRING_SERVICE: Final = "BoostPit-GameBanana"
 KEYRING_ACCOUNT: Final = "session"
-# Only for the keyring takeover (T-090).
 LEGACY_KEYRING_SERVICE: Final = "CrossPatch-GameBanana"
+# Environment variable that switches to portable mode (value "1").
+PORTABLE_ENV: Final = "BOOSTPIT_PORTABLE"
+# Only for the data takeover (migration.py, paths.py) and the keyring takeover.
+LEGACY_APP_DIR_NAME: Final = "CrossPatch"
+LEGACY_PORTABLE_ENV: Final = "CROSSPATCH_PORTABLE"  # accepted alias of PORTABLE_ENV

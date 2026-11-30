@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from .. import config as _config
 from ..errors import ConfigError
 from ..constants import APP_NAME
-from ..paths import resolve_app_paths
+from ..paths import is_portable, resolve_app_paths
 from ..platform.url_handler import register_url_handler
 
 def is_packaged():
@@ -28,7 +28,7 @@ CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 
 def default_mods_folder():
     """Determines the default mods folder path based on operating mode."""
-    if os.environ.get("CROSSPATCH_PORTABLE") == "1":
+    if is_portable():
         path = os.path.join(os.getcwd(), "mods")
         os.makedirs(path, exist_ok=True)
         return path

@@ -504,7 +504,12 @@ def run(argv: list[str] | None = None) -> int:
     from crosspatch.paths import ensure_dirs, resolve_app_paths
     from crosspatch.ui.i18n import install_translator
 
-    app = QApplication(argv if argv is not None else sys.argv)
+    existing = QApplication.instance()
+    app = (
+        existing
+        if isinstance(existing, QApplication)
+        else QApplication(argv if argv is not None else sys.argv)
+    )
     configure_application(app)
     paths = resolve_app_paths()
     ensure_dirs(paths)
