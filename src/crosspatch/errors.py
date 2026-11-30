@@ -69,6 +69,16 @@ class LaunchError(CrossPatchError):
     """
 
 
+class UiLoadError(CrossPatchError):
+    """
+    Class: UiLoadError
+    Description: The QML user interface could not be loaded (missing or broken QML files).
+
+    Attributes:
+        user_hint (str | None): Inherited, see CrossPatchError.
+    """
+
+
 class ModInfoError(CrossPatchError):
     """
     Class: ModInfoError

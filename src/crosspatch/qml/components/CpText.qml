@@ -12,6 +12,8 @@ Text {
     // Plain text by default: API-provided strings must never be interpreted as markup.
     // Rich text has to be requested explicitly with textFormat: Text.RichText.
     textFormat: Text.PlainText
+    // True while the text is not interpreted as markup (for tests).
+    readonly property bool isPlainText: root.textFormat === Text.PlainText
     color: Theme.colors.textPrimary
     font.family: Theme.typeStyles[root.typeStyle].family
     font.pixelSize: Theme.typeStyles[root.typeStyle].pixelSize

@@ -9,12 +9,22 @@ import os
 import re
 import stat
 import threading
+import time
+from collections import deque
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Final, Literal
 from urllib.parse import parse_qs
 
-from PySide6.QtCore import QObject, QSize, QThreadPool
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QEventLoop,
+    QObject,
+    QSize,
+    QThreadPool,
+)
 from PySide6.QtGui import QImage
 from PySide6.QtQuick import (
     QQuickAsyncImageProvider,
@@ -33,12 +43,15 @@ from crosspatch.gamebanana.api import GameBananaApi
 from crosspatch.gamebanana.cache import DiskCache
 from crosspatch.gamebanana.client import GameBananaClient
 from crosspatch.ui.images.decode import decode_scaled
-from crosspatch.ui.workers import Worker
+from crosspatch.ui.workers import Worker, keep_alive
 
 _LOG = logging.getLogger(__name__)
 
 IMAGE_TTL: Final = 7 * 24 * 60 * 60
 MAX_IMAGE_WORKERS: Final = 4
+# Seconds a destroyed response's Python wrapper is kept so ~QObject can finish safely.
+# A heuristic: the C++ destructor normally ends within microseconds after "destroyed".
+RELEASE_DELAY_S: Final = 1.0
 DEFAULT_SIZE: Final = QSize(530, 298)
 _REF_RE = re.compile(r"(Mod|Sound|Wip):([1-9][0-9]{0,11})")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]+")
@@ -146,6 +159,9 @@ class PreviewResponse(QQuickImageResponse):
         self._worker = worker
         worker.signals.result.connect(self._on_result)
         worker.signals.error.connect(self._on_error)
+        # The worker (and its signal object) must outlive run(): a slot of this response may
+        # drop self._worker in another thread while the pool thread is still emitting.
+        keep_alive(worker)
         pool.start(worker)
 
     def _on_result(self, image: object) -> None:
@@ -285,6 +301,8 @@ class PreviewProvider(QQuickAsyncImageProvider):
         self._client = client
         self._mods_root = mods_root
         self._cache = cache
+        self._live: dict[int, PreviewResponse] = {}
+        self._dead: deque[tuple[int, float]] = deque()
         self._api = api
         if pool is None:
             pool = QThreadPool()
@@ -313,9 +331,83 @@ class PreviewProvider(QQuickAsyncImageProvider):
             else DEFAULT_SIZE
         )
         response = PreviewResponse()
+        # Qt keeps only the C++ object; without a Python reference the wrapper could be
+        # collected while the loader thread still calls its virtual methods (crash).
+        # The reference is dropped when the C++ object is destroyed.
+        self._prune()
+        key = hash(response)
+        self._live[key] = response
+        response.destroyed.connect(partial(self._release, key))
         worker = Worker(self._load, id, size)
         response.start(worker, self.pool)
         return response
+
+    def drain(self, timeout_ms: int = 2000) -> bool:
+        """
+        Function: PreviewProvider.drain
+        Description: Lets the event loop run until all image requests are finished or released
+            by Qt (cancelled requests finish quickly). Call it before the QML engine is
+            deleted: Qt's global pixmap cache must not keep entries of requests that die
+            with the engine.
+
+        Args:
+            timeout_ms (int): Longest wait in milliseconds.
+
+        Returns:
+            bool: True if no request is left.
+        """
+        deadline = time.monotonic() + timeout_ms / 1000
+        while (self._pending() or self.pool.activeThreadCount()) and time.monotonic() < deadline:
+            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            QCoreApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
+            self._prune()
+        return not self._pending()
+
+    def _pending(self) -> bool:
+        """
+        Function: PreviewProvider._pending
+        Description: Tells whether responses exist whose C++ object is still alive.
+
+        Args:
+            None
+
+        Returns:
+            bool: True if at least one response has not been destroyed yet.
+        """
+        return len(self._live) > len(self._dead)
+
+    def _release(self, key: int, *_args: object) -> None:
+        """
+        Function: PreviewProvider._release
+        Description: Called when the C++ object of a response is being destroyed (possibly in
+            the Qt loader thread, from inside ~QObject). The Python wrapper must not be freed
+            here: its C++ destructor is still running. The key is only queued and the wrapper
+            is dropped later by _prune.
+
+        Args:
+            key (int): Key under which the response was stored.
+
+        Returns:
+            None
+        """
+        self._dead.append((key, time.monotonic()))
+
+    def _prune(self, min_age: float = RELEASE_DELAY_S) -> None:
+        """
+        Function: PreviewProvider._prune
+        Description: Drops the Python references of responses that were destroyed at least
+            min_age seconds ago (the C++ destructor has finished by then).
+
+        Args:
+            min_age (float): Minimum age in seconds.
+
+        Returns:
+            None
+        """
+        now = time.monotonic()
+        while self._dead and now - self._dead[0][1] >= min_age:
+            key, _ = self._dead.popleft()
+            self._live.pop(key, None)
 
     def _load(self, image_id: str, size: QSize, cancel: threading.Event) -> QImage:
         """

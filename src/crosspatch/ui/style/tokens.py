@@ -178,6 +178,8 @@ class Metrics:
     control_h: int = 36
     cta_h: int = 44
     chip_h: int = 32
+    tab_h: int = 40
+    tab_min_w: int = 120
     row_h: int = 36
     card_min_w: int = 216
     card_max_w: int = 300

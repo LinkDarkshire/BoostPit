@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Final
 from urllib.parse import parse_qs
 
-from PySide6.QtCore import QByteArray, QSize, Qt
+from PySide6.QtCore import QByteArray, QRectF, QSize, Qt
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtQuick import QQuickImageProvider
 from PySide6.QtSvg import QSvgRenderer
@@ -216,6 +216,89 @@ class IconProvider(QQuickImageProvider):
         painter = QPainter(image)
         try:
             renderer.render(painter)
+        finally:
+            painter.end()
+        return image
+
+
+def logo_dir() -> Path:
+    """
+    Function: logo_dir
+    Description: Returns the directory holding the bundled logo SVG files.
+
+    Args:
+        None
+
+    Returns:
+        Path: ``<package>/assets/logo``.
+    """
+    return Path(__file__).resolve().parents[2] / "assets" / "logo"
+
+
+class LogoProvider(QQuickImageProvider):
+    """
+    Class: LogoProvider
+    Description: Serves the bundled logo files as ``image://logo/<name>`` (for example
+        ``mark``, ``mark-small``, ``wordmark``) in the requested size. The SVGs keep their
+        own colors.
+
+    Attributes:
+        _directory (Path): Logo directory.
+    """
+
+    def __init__(self, directory: Path | None = None) -> None:
+        """
+        Function: LogoProvider.__init__
+        Description: Creates the provider.
+
+        Args:
+            directory (Path | None): Logo directory; None uses the bundled logos.
+        """
+        super().__init__(QQuickImageProvider.ImageType.Image)
+        self._directory = directory if directory is not None else logo_dir()
+
+    def requestImage(  # noqa: N802 - Qt override
+        self,
+        id: str,
+        size: QSize,
+        requestedSize: QSize,  # noqa: A002, N803
+    ) -> QImage:
+        """
+        Function: LogoProvider.requestImage
+        Description: Renders a logo. Unknown names yield a transparent 1x1 image and a warning.
+
+        Args:
+            id (str): Logo name without prefix and extension.
+            size (QSize): Output size reported to QML (unused in Python bindings).
+            requestedSize (QSize): Requested pixel size; invalid sizes fall back to 64x64.
+
+        Returns:
+            QImage: The rendered image.
+        """
+        name = id.partition("?")[0].strip("/")
+        width = requestedSize.width() if requestedSize.width() > 0 else 64
+        height = requestedSize.height() if requestedSize.height() > 0 else 64
+        width, height = min(width, MAX_ICON_SIZE), min(height, MAX_ICON_SIZE)
+        path = self._directory / f"crosspatch-{name}.svg"
+        if not _NAME_RE.fullmatch(name) or not path.is_file():
+            _LOG.warning("Unknown logo requested: %r", name)
+            return IconProvider._empty()
+        renderer = QSvgRenderer(str(path))
+        if not renderer.isValid():
+            _LOG.warning("Logo is not valid SVG: %s", name)
+            return IconProvider._empty()
+        image = QImage(width, height, QImage.Format.Format_ARGB32_Premultiplied)
+        image.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(image)
+        try:
+            natural = renderer.defaultSize()
+            if natural.width() > 0 and natural.height() > 0:
+                # Keep the aspect ratio and center the logo in the requested box.
+                scale = min(width / natural.width(), height / natural.height())
+                w, h = natural.width() * scale, natural.height() * scale
+                renderer.render(painter, QRectF((width - w) / 2, (height - h) / 2, w, h))
+            else:
+                renderer.render(painter)
         finally:
             painter.end()
         return image
