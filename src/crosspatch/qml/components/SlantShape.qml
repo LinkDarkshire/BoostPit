@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Shapes
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Parallelogram with the 12 degree slant of the design system (tabs, chips, CTA, badges).
 // Fills its parent; the stroke lies inside the bounds unless "outset" is used for focus rings.

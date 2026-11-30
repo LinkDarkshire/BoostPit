@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Multi-line input. Enter inserts a line break, so a CpDialog does not treat it as "OK".
 TextArea {

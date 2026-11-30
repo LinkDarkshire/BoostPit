@@ -249,7 +249,7 @@ class PakBatchProcessor:
 
     def _clean_all_managed_folders(self, pak_dst: str) -> None:
         """
-        Removes all CrossPatch-managed mod folders from the game's mod directory.
+        Removes all app-managed mod folders from the game's mod directory.
         This is the primary cleanup mechanism.
         """
         self.signals.progress_text.emit("Cleaning game's mod directory...")

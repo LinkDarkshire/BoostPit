@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Progress bar, 8 px high (DESIGN 6.1). Indeterminate mode moves a block; it stands still with
 // reduced motion.

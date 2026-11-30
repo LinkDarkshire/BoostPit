@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Shows the requests of the Dialogs bridge one after another in a MessageDialog.
 // Place one instance in Main.qml.

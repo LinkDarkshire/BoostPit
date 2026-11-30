@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Toolbar strip below the header (DESIGN 5): 48 px, 44 px in the compact profile.
 Rectangle {

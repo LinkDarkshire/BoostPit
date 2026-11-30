@@ -23,7 +23,7 @@ ArchiveStatus = Literal[
     "ok", "empty", "encrypted", "unsupported_compression", "iostore_incomplete", "error"
 ]
 
-ENV_PARSER = "CROSSPATCH_PARSER"
+ENV_PARSER = "BOOSTPIT_PARSER"
 PARSER_NAME = "CrossPatchParser"
 SCHEMA_VERSION = 2
 MAX_STDOUT_BYTES = 64 * 1024 * 1024
@@ -218,13 +218,13 @@ def find_parser(
 ) -> Path | None:
     """
     Function: find_parser
-    Description: Finds a runnable CrossPatchParser: CROSSPATCH_PARSER override, then the
+    Description: Finds a runnable CrossPatchParser: BOOSTPIT_PARSER override, then the
         bundled parser, then the development publish directory. Files that are missing
         or not executable are skipped (non-executable ones with a warning).
 
     Args:
         env (Mapping[str, str] | None): Environment to read overrides from. Defaults to
-            os.environ. CROSSPATCH_PARSER is trusted as is: on Linux any executable file
+            os.environ. BOOSTPIT_PARSER is trusted as is: on Linux any executable file
             is accepted, including a .exe with the execute bit set.
         system (str | None): Platform name (platform.system()). Defaults to the current one.
         appdir (Path | None): Installation root. Defaults to $APPDIR or the filesystem root.

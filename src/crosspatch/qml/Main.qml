@@ -2,11 +2,11 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 import "components"
 import "shell"
 
-// Main window of CrossPatch (DESIGN 5): header with tabs, page area, bottom bar, status line.
+// Main window of the app (DESIGN 5): header with tabs, page area, bottom bar, status line.
 ApplicationWindow {
     id: window
 
@@ -28,7 +28,7 @@ ApplicationWindow {
     height: 800
     minimumWidth: Theme.metrics.minWindowW
     minimumHeight: Theme.metrics.minWindowH
-    title: qsTr("CrossPatch – Mod Manager for Sonic Racing CrossWorlds")
+    title: App.appName
     color: Theme.colors.bgSurface
 
     onHeightChanged: window.syncCompact()

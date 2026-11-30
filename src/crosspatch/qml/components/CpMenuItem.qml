@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Menu entry for CpMenu: 36 px high, optional icon, check mark for checkable entries.
 MenuItem {

@@ -149,7 +149,7 @@ def download_and_install(
     md5 = gb_file.md5 if gb_file.md5 and _MD5_RE.fullmatch(gb_file.md5) else None
     own_session = session is None
     http = session if session is not None else requests.Session()
-    tmp = Path(tempfile.mkdtemp(prefix="crosspatch-dl-"))
+    tmp = Path(tempfile.mkdtemp(prefix="boostpit-dl-"))
     try:
         if on_status:
             on_status(f"Downloading {detail.name}...")

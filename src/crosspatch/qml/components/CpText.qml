@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Text that applies one of the named type styles of the design system (DESIGN 3).
 Text {

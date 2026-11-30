@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide6.QtCore import QCoreApplication, QLocale, QTranslator
 
 _LOG = logging.getLogger(__name__)
-PSEUDO_ENV = "CROSSPATCH_PSEUDO_I18N"
+PSEUDO_ENV = "BOOSTPIT_PSEUDO_I18N"
 
 
 def i18n_dir() -> Path:
@@ -76,7 +76,7 @@ class PseudoTranslator(QTranslator):
 def install_translator(app: QCoreApplication, locale: QLocale | None = None) -> QTranslator | None:
     """
     Function: install_translator
-    Description: Installs the pseudo translator if CROSSPATCH_PSEUDO_I18N=1, otherwise the
+    Description: Installs the pseudo translator if BOOSTPIT_PSEUDO_I18N=1, otherwise the
         crosspatch_<lang>.qm file for the locale if it exists.
 
     Args:

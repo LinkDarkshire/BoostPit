@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Base of the mod cards (DESIGN 6.4, 6.5): preview with badges, title (max. 2 lines),
 // subtitle, free "meta" and "footer" areas, speed-cut frame and the states ON/OFF, hover,

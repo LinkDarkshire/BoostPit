@@ -241,7 +241,7 @@ class DownloadManager:
         url = file_info.get("_sDownloadUrl")
         if not url:
             raise ValueError("Could not find a download URL for the selected file.")
-        tmp = Path(tempfile.mkdtemp(prefix="crosspatch-dl-"))
+        tmp = Path(tempfile.mkdtemp(prefix="boostpit-dl-"))
         try:
             with requests.Session() as session:
                 archive = download_file(

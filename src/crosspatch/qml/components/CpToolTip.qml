@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Tooltip in the design system; the text is always shown as plain text.
 ToolTip {

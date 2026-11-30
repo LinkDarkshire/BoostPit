@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 import "../components"
 
 // Bottom bar (DESIGN 5): profile selection, number of unapplied changes, Apply and the

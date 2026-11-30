@@ -30,7 +30,7 @@ _CONTROL_CHARS = re.compile(r"[\x00-\x20\x7f]")
 _TYPE_BY_LOWER = {t.lower(): t for t in ONECLICK_KNOWN_TYPES}
 _TYPE_BY_PLURAL = {t.lower() + "s": t for t in ONECLICK_KNOWN_TYPES}
 
-_HINT_GENERIC = "This link is not a valid CrossPatch install link."
+_HINT_GENERIC = "This link is not a valid 1-Click install link."
 _HINT_HOST = "Only downloads from GameBanana can be installed."
 _HINT_TYPE = "This item type cannot be installed as a mod."
 _HINT_UNKNOWN_TYPE = "This link points to an unknown GameBanana item type."

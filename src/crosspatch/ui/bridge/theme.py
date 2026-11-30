@@ -36,7 +36,7 @@ class ThemeBridge(QObject):
 
         Args:
             tokens (DesignTokens): Tokens to expose.
-            reduced_motion (bool | None): Override; None reads CROSSPATCH_REDUCED_MOTION.
+            reduced_motion (bool | None): Override; None reads BOOSTPIT_REDUCED_MOTION.
             parent (QObject | None): Qt parent.
         """
         super().__init__(parent)
@@ -46,7 +46,7 @@ class ThemeBridge(QObject):
             style["family"] = resolve_family(style["family"])
         self._maps: dict[str, dict[str, Any]] = maps
         if reduced_motion is None:
-            reduced_motion = os.environ.get("CROSSPATCH_REDUCED_MOTION") == "1"
+            reduced_motion = os.environ.get("BOOSTPIT_REDUCED_MOTION") == "1"
         self._reduced = reduced_motion
         self._compact = False
 

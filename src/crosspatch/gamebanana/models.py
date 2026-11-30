@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Generic, Literal, TypeVar
 
-from crosspatch.constants import GB_CROSSPATCH_TOOL_ID
+from crosspatch.constants import GB_ONECLICK_TOOL_ID, ONECLICK_SCHEME
 from crosspatch.errors import ApiError
 
 
@@ -698,9 +698,9 @@ def _oneclick_url(raw: Mapping[str, Any]) -> str | None:
         data = _map(entry)
         url = data.get("_sDownloadUrl")
         if (
-            _opt_int(data.get("_idToolRow")) == GB_CROSSPATCH_TOOL_ID
+            _opt_int(data.get("_idToolRow")) == GB_ONECLICK_TOOL_ID
             and isinstance(url, str)
-            and url.startswith("crosspatch:")
+            and url.startswith(f"{ONECLICK_SCHEME}:")
         ):
             return url
     return None

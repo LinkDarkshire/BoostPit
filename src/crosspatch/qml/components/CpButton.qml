@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Standard button with the variants of DESIGN 6.7 (secondary, primary, accentOutline,
 // danger, ghost). Icon-only buttons are 36 x 36 and need an Accessible.name from the caller.

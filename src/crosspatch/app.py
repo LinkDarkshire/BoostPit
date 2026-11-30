@@ -5,7 +5,7 @@ def main() -> None:
     """
     Function: main
     Description: Starts the application. The Widgets UI (legacy startup routine) is the
-        default; CROSSPATCH_UI=qml starts the QML shell instead. Replaced by the real
+        default; BOOSTPIT_UI=qml starts the QML shell instead. Replaced by the real
         startup sequence in T-018.
 
     Args:
@@ -16,7 +16,7 @@ def main() -> None:
     """
     import os
 
-    if os.environ.get("CROSSPATCH_UI", "").strip().lower() == "qml":
+    if os.environ.get("BOOSTPIT_UI", "").strip().lower() == "qml":
         from crosspatch.ui.qml_app import run
 
         raise SystemExit(run())

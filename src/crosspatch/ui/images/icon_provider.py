@@ -279,7 +279,7 @@ class LogoProvider(QQuickImageProvider):
         width = requestedSize.width() if requestedSize.width() > 0 else 64
         height = requestedSize.height() if requestedSize.height() > 0 else 64
         width, height = min(width, MAX_ICON_SIZE), min(height, MAX_ICON_SIZE)
-        path = self._directory / f"crosspatch-{name}.svg"
+        path = self._directory / f"boostpit-{name}.svg"
         if not _NAME_RE.fullmatch(name) or not path.is_file():
             _LOG.warning("Unknown logo requested: %r", name)
             return IconProvider._empty()

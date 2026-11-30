@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 import "../components"
 
 // Header of the main window (DESIGN 6.1): logo mark, title, tabs, refresh and search actions,
@@ -48,7 +48,7 @@ Rectangle {
 
         x: logo.x + logo.width + Theme.metrics.spaceS
         anchors.verticalCenter: parent.verticalCenter
-        text: "CrossPatch"
+        text: App.appName
         typeStyle: "h1"
     }
 
@@ -120,9 +120,9 @@ Rectangle {
             onTriggered: root.searchRequested()
         }
         CpMenuItem {
-            text: qsTr("About CrossPatch")
+            text: qsTr("About %1").arg(App.appName)
             iconName: "info"
-            onTriggered: App.openExternal("https://github.com/LinkDarkshire/CrossPatch")
+            onTriggered: App.openExternal(App.sourceUrl)
         }
     }
 

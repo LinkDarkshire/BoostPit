@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Tab bar of the main window (DESIGN 6.2): slanted tabs with a 3 px gold underline that glides
 // to the active tab (160 ms, no animation with reduced motion).

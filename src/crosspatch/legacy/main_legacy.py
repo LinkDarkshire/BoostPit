@@ -3,6 +3,7 @@ import sys
 import os
 
 from PySide6.QtWidgets import QApplication
+from ..constants import APP_NAME
 from ..ui.main_window import CrossPatchWindow
 from . import util as Util
 from . import config_legacy as Config # This will now set up config paths on import
@@ -26,8 +27,8 @@ def main() -> None:
 
             QMessageBox.warning(
                 None,
-                "CrossPatch",
-                "CrossPatch is already running but could not be reached.\n"
+                APP_NAME,
+                f"{APP_NAME} is already running but could not be reached.\n"
                 "The link was not forwarded. Please close the other instance and try again.",
             )
         sys.exit(0)
@@ -66,7 +67,7 @@ def main() -> None:
         reply = QMessageBox.question(
             None,
             "Missing .NET Runtime",
-            "CrossPatch requires the .NET 8 runtime to analyze pak files.\n\nWould you like to open the .NET 8 download page now?\n\n(If you choose No, the application will exit.)",
+            f"{APP_NAME} requires the .NET 8 runtime to analyze pak files.\n\nWould you like to open the .NET 8 download page now?\n\n(If you choose No, the application will exit.)",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.Yes
         )
@@ -111,7 +112,7 @@ def main() -> None:
     if updates_enabled(Config.load_config()):
         threading.Thread(target=lambda: Util.check_for_updates_pyside(window), daemon=True).start()
     else:
-        print("Auto-updater is disabled (check_app_updates setting or CROSSPATCH_DISABLE_UPDATES).")
+        print("Auto-updater is disabled (check_app_updates setting or BOOSTPIT_DISABLE_UPDATES).")
 
     window.show()
     sys.exit(app.exec())

@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 import "../components"
 
 // Installed mods page. Placeholder until T-051 delivers the card grid.

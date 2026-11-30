@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Tinted SVG icon served by the "icon" image provider (DESIGN 8.1).
 Item {

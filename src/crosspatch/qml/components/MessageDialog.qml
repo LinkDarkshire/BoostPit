@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Message or question dialog (DESIGN 6.8): icon per kind, plain-language text and optional
 // "Details..." with a log excerpt. With several buttons the first one is the default (Enter),

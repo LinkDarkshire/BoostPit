@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Empty, offline or error state (DESIGN 6.9): centered icon, title, text and an optional action.
 Item {

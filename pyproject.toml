@@ -107,7 +107,7 @@ addopts = "-q --strict-markers --cov=crosspatch --cov-report=term-missing --cov-
 qt_api = "pyside6"
 markers = [
   "live: talks to the real GameBanana API (deselected by default)",
-  "keyring: touches the real system keyring (deselected by default, needs CROSSPATCH_TEST_KEYRING=1)",
+  "keyring: touches the real system keyring (deselected by default, needs BOOSTPIT_TEST_KEYRING=1)",
 ]
 
 [tool.coverage.run]

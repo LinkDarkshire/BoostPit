@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Exclusive chip row (DESIGN 6.3). Chips that do not fit are moved into a "+N" menu; there is
 // no horizontal scrolling. Keyboard: Left/Right move the selection, Home/End jump.

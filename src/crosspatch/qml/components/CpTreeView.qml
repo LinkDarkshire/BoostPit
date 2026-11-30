@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Tree with 36 px rows (DESIGN 6.1) on QtQuick TreeView. Shows the "display" role of the model
 // (a QAbstractItemModel); a click selects, the chevron expands or collapses.

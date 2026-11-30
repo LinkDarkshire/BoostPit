@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 import "../components"
 
 // Mod card of the Browse page (DESIGN 6.5), based on ModCardBase. All texts come from the API

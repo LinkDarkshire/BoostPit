@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Slanted status badge, 20 px high (DESIGN 6.4, 6.5). Always carries text (no color-only info).
 Item {

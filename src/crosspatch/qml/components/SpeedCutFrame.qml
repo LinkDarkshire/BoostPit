@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Shapes
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Card frame with "speed cuts" (DESIGN 6.4): the corners top right and bottom left are cut
 // diagonally. Two triangles in the surface color hide image and background in the cut

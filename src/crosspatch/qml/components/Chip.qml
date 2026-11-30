@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Category chip as a slanted parallelogram, 32 px high (DESIGN 6.3). "checked" marks the active
 // chip; the owner (ChipBar) keeps exactly one chip checked.

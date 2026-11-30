@@ -1,7 +1,7 @@
 from crosspatch import __version__
-from crosspatch.constants import RELEASES_URL, UPDATE_URL
+from crosspatch.constants import APP_NAME, RELEASES_URL, UPDATE_URL
 
-APP_TITLE = "CrossPatch - A Crossworlds Mod Manager"
+APP_TITLE = APP_NAME
 APP_VERSION = __version__
 CONFIG_FILE = "mod_manager_config.json"
 GB_API_URL = "https://gamebanana.com/apiv11/Mod/"

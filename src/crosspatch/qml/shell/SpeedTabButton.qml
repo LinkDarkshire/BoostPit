@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 import "../components"
 
 // One tab of the SpeedTabBar: slanted parallelogram (DESIGN 6.2). The gliding underline is

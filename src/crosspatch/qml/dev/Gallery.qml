@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 import "../components"
 
 // Component gallery for development, tests and screenshots (DESIGN 6). Shows every component
@@ -41,7 +41,7 @@ Rectangle {
         spacing: Theme.metrics.spaceM
 
         CpText {
-            text: "CrossPatch component gallery"
+            text: qsTr("%1 component gallery").arg(App.appName)
             typeStyle: "display"
         }
 

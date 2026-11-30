@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 
-from crosspatch.constants import APP_NAME
+from crosspatch.constants import APP_DIR_NAME
 from crosspatch.errors import ConfigError
 
 _CONFIG_FILE_NAME = "config.json"
@@ -57,9 +57,9 @@ class AppPaths:
             None
 
         Returns:
-            Path: state_dir / "logs" / "crosspatch.log".
+            Path: state_dir / "logs" / "boostpit.log".
         """
-        return self.state_dir / "logs" / "crosspatch.log"
+        return self.state_dir / "logs" / "boostpit.log"
 
 
 def _xdg_dir(env: Mapping[str, str], name: str, default: Path) -> Path:
@@ -118,10 +118,10 @@ def _resolve_windows(env: Mapping[str, str], home: Path) -> AppPaths:
     roaming = _windows_env_dir(env, "APPDATA", home / "AppData" / "Roaming")
     local = _windows_env_dir(env, "LOCALAPPDATA", home / "AppData" / "Local")
     return AppPaths(
-        config_dir=roaming / APP_NAME,
-        cache_dir=local / APP_NAME / "cache",
-        state_dir=local / APP_NAME,
-        data_dir=local / APP_NAME,
+        config_dir=roaming / APP_DIR_NAME,
+        cache_dir=local / APP_DIR_NAME / "cache",
+        state_dir=local / APP_DIR_NAME,
+        data_dir=local / APP_DIR_NAME,
     )
 
 
@@ -138,16 +138,16 @@ def _resolve_posix(env: Mapping[str, str], home: Path) -> AppPaths:
     Returns:
         AppPaths: The Linux/other paths.
     """
-    legacy = home / ".config" / APP_NAME
+    legacy = home / ".config" / APP_DIR_NAME
     if (legacy / _CONFIG_FILE_NAME).is_file():
         config_dir = legacy
     else:
-        config_dir = _xdg_dir(env, "XDG_CONFIG_HOME", home / ".config") / APP_NAME
+        config_dir = _xdg_dir(env, "XDG_CONFIG_HOME", home / ".config") / APP_DIR_NAME
     return AppPaths(
         config_dir=config_dir,
-        cache_dir=_xdg_dir(env, "XDG_CACHE_HOME", home / ".cache") / APP_NAME,
-        state_dir=_xdg_dir(env, "XDG_STATE_HOME", home / ".local" / "state") / APP_NAME,
-        data_dir=_xdg_dir(env, "XDG_DATA_HOME", home / ".local" / "share") / APP_NAME,
+        cache_dir=_xdg_dir(env, "XDG_CACHE_HOME", home / ".cache") / APP_DIR_NAME,
+        state_dir=_xdg_dir(env, "XDG_STATE_HOME", home / ".local" / "state") / APP_DIR_NAME,
+        data_dir=_xdg_dir(env, "XDG_DATA_HOME", home / ".local" / "share") / APP_DIR_NAME,
     )
 
 
@@ -225,7 +225,7 @@ def ensure_dirs(paths: AppPaths) -> None:
         try:
             if os.name == "posix" and directory in private:
                 directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-                if directory.name == APP_NAME:  # never touch a portable base folder
+                if directory.name == APP_DIR_NAME:  # never touch a portable base folder
                     _tighten_dir(directory)
             else:
                 directory.mkdir(parents=True, exist_ok=True)

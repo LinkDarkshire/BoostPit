@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Thin scroll bar (10 px, DESIGN 6.1). Visible only while the content is larger than the view.
 ScrollBar {

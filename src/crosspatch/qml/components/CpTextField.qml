@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Single-line input, 36 px high (DESIGN 6.1): bgInput, border borderStrong, cyan border on focus.
 TextField {

@@ -31,6 +31,7 @@ from .dialogs.mod_config import ModConfigDialog
 from ..core.profiles import ProfileManager
 from ..legacy import config_legacy as Config
 from ..legacy import util as Util
+from ..constants import APP_NAME
 from ..legacy.constants_legacy import APP_TITLE, APP_VERSION
 from ..core import pak_inspector as PakInspector
 
@@ -270,7 +271,7 @@ class CrossPatchWindow(QMainWindow):
 
         # --- Window Setup ---
         self.setWindowTitle(APP_TITLE)
-        self.setWindowIcon(QIcon(os.path.join(self.assets_path, 'logo', 'crosspatch-mark.svg')))
+        self.setWindowIcon(QIcon(os.path.join(self.assets_path, 'logo', 'boostpit-mark.svg')))
 
         # Restore window size and position
         geometry = self.cfg.get("window_geometry")
@@ -584,7 +585,7 @@ class CrossPatchWindow(QMainWindow):
         status_widget = QWidget()
         status_layout = QHBoxLayout(status_widget)
         status_layout.setContentsMargins(0, 0, 0, 0)
-        self.status_label = QLabel(f"CrossPatch {APP_VERSION}")
+        self.status_label = QLabel(f"{APP_NAME} {APP_VERSION}")
         status_layout.addWidget(self.status_label, alignment=Qt.AlignCenter)
 
         status_bar.addWidget(status_widget, 1)
@@ -869,7 +870,7 @@ class CrossPatchWindow(QMainWindow):
             except Exception as e:
                 print(f"Error during refresh worker: {e}")
                 # Re-enable button and reset status on the main thread
-                QTimer.singleShot(0, lambda: (self.refresh_btn.setEnabled(True), self.status_label.setText(f"CrossPatch {APP_VERSION}")))
+                QTimer.singleShot(0, lambda: (self.refresh_btn.setEnabled(True), self.status_label.setText(f"{APP_NAME} {APP_VERSION}")))
 
         threading.Thread(target=refresh_worker, daemon=True).start()
 
@@ -1022,7 +1023,7 @@ class CrossPatchWindow(QMainWindow):
         except Exception as e:
             print(f"Error during save and launch worker: {e}")
             QTimer.singleShot(0, lambda: QMessageBox.critical(self, "Error", f"An error occurred during mod processing or launch: {e}"))
-            QTimer.singleShot(0, lambda: (self.launch_btn.setEnabled(True), self.status_label.setText(f"CrossPatch {APP_VERSION}")))
+            QTimer.singleShot(0, lambda: (self.launch_btn.setEnabled(True), self.status_label.setText(f"{APP_NAME} {APP_VERSION}")))
 
     def _on_mod_processing_finished(self, new_priority_list, conflicts, launch_success, is_launch_operation):
         """
@@ -1050,7 +1051,7 @@ class CrossPatchWindow(QMainWindow):
         finally:
             self.launch_btn.setEnabled(True)
             self.refresh_btn.setEnabled(True)
-            self.status_label.setText(f"CrossPatch {APP_VERSION}")
+            self.status_label.setText(f"{APP_NAME} {APP_VERSION}")
             print("Mod processing and UI update finished.")
 
             if not is_launch_operation: # Only do this if it's not a launch

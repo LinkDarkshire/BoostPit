@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // CTA button as a parallelogram (DESIGN 6.7): one main action per area. On hover, speed lines
 // in onGold (alpha 0.15) glide through within 300 ms.

@@ -10,6 +10,7 @@ import requests
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QProgressBar, QMessageBox
 from PySide6.QtCore import Signal, QObject, Qt
 
+from ..constants import APP_NAME
 from ..legacy.constants_legacy import APP_VERSION
 from ..legacy.config_legacy import is_packaged
 from ..legacy import util as Util
@@ -59,7 +60,7 @@ class Updater:
     def start_update(self):
         """Starts the update process in a new thread."""
         # Show the dialog immediately and start a thread to find the asset URL.
-        self.progress_dialog = ProgressDialog(self.parent, "Updating CrossPatch...")
+        self.progress_dialog = ProgressDialog(self.parent, f"Updating {APP_NAME}...")
         self.signals.progress.connect(self.progress_dialog.update_progress)
         self.signals.label_text.connect(self.progress_dialog.update_label)
         threading.Thread(target=self._find_asset_and_request_download, daemon=True).start()
@@ -125,7 +126,7 @@ class Updater:
         return None
 
     def _download_file_with_progress(self, url, destination_path):
-        with requests.get(url, stream=True, headers={'User-Agent': f'CrossPatch-Updater/{APP_VERSION}'}) as r:
+        with requests.get(url, stream=True, headers={'User-Agent': f'{APP_NAME}-Updater/{APP_VERSION}'}) as r:
             r.raise_for_status()
             total_size = int(r.headers.get('content-length', 0))
             bytes_downloaded = 0
@@ -150,8 +151,8 @@ class Updater:
             quoted_app_path = f'"{app_path}"'
             quoted_temp_dir = f'"{self.temp_dir}"'
             script_content = f"""
-@echo off & title CrossPatch Updater
-echo Waiting for CrossPatch (PID: {pid}) to close...
+@echo off & title {APP_NAME} Updater
+echo Waiting for {APP_NAME} (PID: {pid}) to close...
 taskkill /F /PID {pid} > nul 2>&1
 timeout /t 1 /nobreak > nul
 echo.
@@ -169,7 +170,7 @@ start /b "" cmd /c "timeout /t 1 /nobreak > nul && rmdir /s /q {quoted_temp_dir}
         else: # Linux
             script_path = os.path.join(self.temp_dir, 'updater.sh')
             script_content = f"""#!/bin/bash
-echo "Waiting for CrossPatch (PID: {pid}) to close..."
+echo "Waiting for {APP_NAME} (PID: {pid}) to close..."
 while kill -0 {pid} 2>/dev/null; do
     sleep 1
 done
@@ -183,7 +184,7 @@ else
     cp -rf "{source_path}/"* "{app_path}/"
 fi
 
-echo "Relaunching CrossPatch..."
+echo "Relaunching {APP_NAME}..."
 chmod +x "{os.path.join(app_path, app_executable)}"
 "{os.path.join(app_path, app_executable)}" &
 

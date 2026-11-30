@@ -16,7 +16,7 @@ from crosspatch.paths import AppPaths
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 MAX_BYTES = 1024 * 1024
 BACKUP_COUNT = 3
-_HANDLER_MARK = "_crosspatch_handler"
+_HANDLER_MARK = "_boostpit_handler"
 
 
 class _SafeFormatter(logging.Formatter):
@@ -184,7 +184,7 @@ def _open_log_file(log_file: Path) -> None:
 def _level_from_env() -> int:
     """
     Function: _level_from_env
-    Description: Reads CROSSPATCH_LOG_LEVEL; unknown or missing values mean INFO.
+    Description: Reads BOOSTPIT_LOG_LEVEL; unknown or missing values mean INFO.
 
     Args:
         None
@@ -192,7 +192,7 @@ def _level_from_env() -> int:
     Returns:
         int: A logging level constant.
     """
-    value = os.environ.get("CROSSPATCH_LOG_LEVEL", "").strip().upper()
+    value = os.environ.get("BOOSTPIT_LOG_LEVEL", "").strip().upper()
     level = logging.getLevelName(value) if value else logging.INFO
     return level if isinstance(level, int) else logging.INFO
 
@@ -206,7 +206,7 @@ def setup_logging(paths: AppPaths, *, level: int | None = None, console: bool = 
 
     Args:
         paths (AppPaths): Application directories; the log goes to paths.log_file.
-        level (int | None): Log level; defaults to CROSSPATCH_LOG_LEVEL or INFO.
+        level (int | None): Log level; defaults to BOOSTPIT_LOG_LEVEL or INFO.
         console (bool): If True, also log to stderr. Defaults to False.
 
     Returns:

@@ -13,6 +13,7 @@ import threading
 from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox, QDialog, QLabel, QVBoxLayout, QProgressBar
 
+from ..constants import APP_NAME
 from .constants_legacy import UPDATE_URL, APP_VERSION, STEAM_APP_ID
 from .constants_legacy import BROWSER_USER_AGENT # Import the new constant
 from .config_legacy import CONFIG_DIR, is_packaged
@@ -215,7 +216,7 @@ def _gb_request(url, params=None, referer=None, timeout=10):
             raise ConnectionError(
                 "GameBanana's API returned a 403 Forbidden error. "
                 "This usually means their servers are temporarily blocking requests. "
-                "This is not an issue with CrossPatch. Please try again in a few minutes."
+                f"This is not an issue with {APP_NAME}. Please try again in a few minutes."
             )
     resp.raise_for_status()
     return resp
@@ -442,7 +443,7 @@ def check_for_updates_pyside(parent_window):
     if platform.system() == "Windows":
         # The Windows updater needs the asset list of the release.
         remote_info = fetch_remote_version() or remote_info
-    print(f"CrossPatch {APP_VERSION} is outdated, Latest Version is {release.version}")
+    print(f"{APP_NAME} {APP_VERSION} is outdated, Latest Version is {release.version}")
     # The parent window must have a signal to handle this from a non-GUI thread.
     if hasattr(parent_window, 'update_check_finished'):
         parent_window.update_check_finished.emit(release.version, remote_info)
@@ -454,7 +455,7 @@ def show_update_prompt_pyside(parent, remote_version, remote_info):
         box = QMessageBox(parent)
         box.setWindowTitle("Update Available")
         box.setText(
-            f"A new version of CrossPatch is available!\n\n"
+            f"A new version of {APP_NAME} is available!\n\n"
             f"  Your Version: {APP_VERSION}\n"
             f"  Latest Version: {remote_version}"
         )
@@ -470,7 +471,7 @@ def show_update_prompt_pyside(parent, remote_version, remote_info):
     reply = QMessageBox.question(
         parent,
         "Update Available",
-        f"A new version of CrossPatch is available!\n\n"
+        f"A new version of {APP_NAME} is available!\n\n"
         f"  Your Version: {APP_VERSION}\n"
         f"  Latest Version: {remote_version}\n\n"
         "Would you like to download and install it now?",
@@ -662,7 +663,7 @@ def clean_ue4ss_folders(cfg):
         # Get a list of all known mod folder names from the source mods folder
         known_mod_folders = list_mod_folders(cfg["mods_folder"])
         for item in os.listdir(ue4ss_dst):
-            # Only remove folders that are recognized as mods managed by CrossPatch
+            # Only remove folders that are recognized as mods managed by the app
             if item in known_mod_folders:
                 item_path = os.path.join(ue4ss_dst, item)
                 try:
@@ -763,7 +764,7 @@ def _ensure_ue4ss_installed(cfg, root_window):
         root_window,
         "UE4SS Not Found",
         "A UE4SS-based mod requires UE4SS to be installed.\n\n"
-        "CrossPatch can automatically download and install it for you. "
+        f"{APP_NAME} can automatically download and install it for you. "
         "Do you want to proceed?",
     )
     if reply != QMessageBox.Yes:

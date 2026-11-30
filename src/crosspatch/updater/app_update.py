@@ -28,7 +28,7 @@ TIMEOUT = (5.0, 10.0)
 MAX_RESPONSE_BYTES = 1024**2
 _CHUNK = 16 * 1024
 _TAG_RE = re.compile(r"[A-Za-z0-9._+\-]{1,64}")
-DISABLE_ENV = "CROSSPATCH_DISABLE_UPDATES"
+DISABLE_ENV = "BOOSTPIT_DISABLE_UPDATES"
 
 
 @dataclass(frozen=True)
@@ -86,7 +86,7 @@ def updates_enabled(cfg: Mapping[str, Any], environ: Mapping[str, str] | None = 
     """
     Function: updates_enabled
     Description: Decides whether the update check may run: the setting
-        check_app_updates must not be false and CROSSPATCH_DISABLE_UPDATES must not be "1".
+        check_app_updates must not be false and BOOSTPIT_DISABLE_UPDATES must not be "1".
 
     Args:
         cfg (Mapping[str, Any]): Application configuration.

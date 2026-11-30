@@ -10,7 +10,9 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from .. import config as _config
 from ..errors import ConfigError
+from ..constants import APP_NAME
 from ..paths import resolve_app_paths
+from ..platform.url_handler import register_url_handler
 
 def is_packaged():
     """Checks if the application is running as a packaged executable."""
@@ -34,7 +36,7 @@ def default_mods_folder():
     # Ensure a QApplication instance exists
     app = QApplication.instance() or QApplication(sys.argv)
 
-    QMessageBox.information(None, "Welcome to CrossPatch!", "Please select a folder to store your mods.\nNote: this is NOT your game's ~mods folder.")
+    QMessageBox.information(None, f"Welcome to {APP_NAME}!", "Please select a folder to store your mods.\nNote: this is NOT your game's ~mods folder.")
     folder = QFileDialog.getExistingDirectory(
         None,
         "Select a folder to store your mods"
@@ -94,7 +96,7 @@ def show_console():
             )
             sys.stdout = _console_streams[0]
             sys.stderr = _console_streams[1]
-            print("Welcome to CrossPatch's Console logs! If you're a regular user there's really no point in having this enabled\nYou should only use this for debugging purposes, serves no other purpose really")
+            print(f"Welcome to {APP_NAME}'s Console logs! If you're a regular user there's really no point in having this enabled\nYou should only use this for debugging purposes, serves no other purpose really")
     except Exception as e:
         print(f"Failed to show console: {e}")
         sys.stdout = _original_stdout
@@ -210,28 +212,10 @@ def save_config(cfg):
 
 def register_url_protocol():
     """
-    Registers the crosspatch:// URL protocol in the Windows Registry.
-    This allows the app to be launched from a web link.
+    Registers the 1-Click URL scheme on Windows via platform.url_handler.register_url_handler
+    (never raises; failures are logged). On other platforms nothing happens until T-091, so a
+    foreign crosspatch: handler is never displaced (FA-31).
     """
     if platform.system() != "Windows":
-        print("URL protocol registration is only supported on Windows.")
         return
-
-    try:
-        # The command to execute. It differs between dev and packaged app.
-        if is_packaged(): # Packaged app
-            command = f'"{sys.executable}" "%1"'
-        else: # Development (running with python.exe)
-            command = f'"{sys.executable}" -m crosspatch "%1"'
-
-        # Registry path
-        key_path = r"Software\Classes\crosspatch"
-
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key_path) as key:
-            winreg.SetValue(key, None, winreg.REG_SZ, "URL:CrossPatch Protocol")
-            winreg.SetValueEx(key, "URL Protocol", 0, winreg.REG_SZ, "")
-            with winreg.CreateKey(key, r"shell\open\command") as command_key:
-                winreg.SetValue(command_key, None, winreg.REG_SZ, command)
-        print("Successfully registered crosspatch:// URL protocol.")
-    except Exception as e:
-        print(f"Error: Could not register URL protocol. Please try running as administrator. Details: {e}")
+    register_url_handler(resolve_app_paths())

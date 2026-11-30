@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Deterministic speed lines (DESIGN 4): 3-6 parallel streaks at the slant angle,
 // 2 px wide, 40-160 px long, fading out. The pattern depends only on "seed".

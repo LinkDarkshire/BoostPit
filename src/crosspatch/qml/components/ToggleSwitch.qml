@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // ON/OFF switch (DESIGN 6.6): track 60 x 28 that grows with longer translations, 4 px
 // invisible hit margin on each side. The caller sets Accessible.name to the mod name.

@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Window
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // In-window modal dialog (DESIGN 6.8): AccentLine on top, title row, scrollable content,
 // DialogButtonBox at the bottom. Size is limited to min(1100, 0.9 x window width) x

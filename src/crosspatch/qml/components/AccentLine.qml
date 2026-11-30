@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // 3 px accent line with the gradient blue -> cyan -> gold (DESIGN 4).
 Rectangle {

@@ -23,8 +23,8 @@ from PySide6.QtSvg import QSvgRenderer  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "src" / "crosspatch" / "assets"
 LOGO_DIR = ASSETS / "logo"
-MARK_SVG = LOGO_DIR / "crosspatch-mark.svg"
-MARK_SMALL_SVG = LOGO_DIR / "crosspatch-mark-small.svg"
+MARK_SVG = LOGO_DIR / "boostpit-mark.svg"
+MARK_SMALL_SVG = LOGO_DIR / "boostpit-mark-small.svg"
 WORDMARK_SVG = LOGO_DIR / "boostpit-wordmark.svg"
 LOGO_SVG = LOGO_DIR / "boostpit-logo.svg"
 WORDMARK_HEIGHTS = (64, 96, 128)  # roughly 100 %, 150 % and 200 % of a 64 px header logo

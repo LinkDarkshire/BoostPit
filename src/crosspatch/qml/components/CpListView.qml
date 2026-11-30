@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Vertical list with 36 px rows (DESIGN 6.1). The default delegate shows the entries of an
 // array model (strings or objects with "text"). Up/Down move, Enter emits activated.

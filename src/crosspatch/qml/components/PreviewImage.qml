@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Shapes
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Preview image 16:9 with placeholder (DESIGN 9.4, 9.5). The placeholder (diagonal gradient,
 // seeded speed lines, category icon) shows while the image loads or is missing.

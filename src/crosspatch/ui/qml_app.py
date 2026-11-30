@@ -26,6 +26,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
+from crosspatch.constants import APP_ID, APP_NAME
 from crosspatch.errors import UiLoadError
 from crosspatch.gamebanana.api import GameBananaApi
 from crosspatch.gamebanana.client import GameBananaClient
@@ -41,11 +42,11 @@ from crosspatch.ui.style.fonts import load_fonts
 
 _LOG = logging.getLogger(__name__)
 
-MODULE_URI: Final = "CrossPatch.Bridge"
-WINDOW_TITLE: Final = "CrossPatch – Mod Manager for Sonic Racing CrossWorlds"
+MODULE_URI: Final = "BoostPit.Bridge"
+ORGANIZATION_NAME: Final = "LinkDarkshire"
 COMPACT_MAX_W: Final = 1280
 COMPACT_MAX_H: Final = 800
-UI_ENV: Final = "CROSSPATCH_UI"
+UI_ENV: Final = "BOOSTPIT_UI"
 
 _REGISTERED = False
 _FONTS_LOADED = False
@@ -151,7 +152,7 @@ def _singleton_for(name: str) -> Callable[[QQmlEngine], QObject]:
         create_engine stored for the asking engine.
 
     Args:
-        name (str): Singleton name in the CrossPatch.Bridge module.
+        name (str): Singleton name in the QML bridge module (MODULE_URI).
 
     Returns:
         Callable[[QQmlEngine], QObject]: Callback for qmlRegisterSingletonType.
@@ -229,7 +230,7 @@ def window_icon() -> QIcon:
         QIcon: Icon with 16, 32, 64 and 128 px renderings of the logo mark.
     """
     icon = QIcon()
-    path = logo_dir() / "crosspatch-mark.svg"
+    path = logo_dir() / "boostpit-mark.svg"
     if not path.is_file():
         _LOG.warning("Logo file missing: %s", path)
         return icon
@@ -465,11 +466,29 @@ def create_engine(
     return engine
 
 
+def configure_application(app: QApplication) -> None:
+    """
+    Function: configure_application
+    Description: Sets the application identity (name, display name, desktop file ID and
+        organization) from the constants so window managers show the product name.
+
+    Args:
+        app (QApplication): The running application object.
+
+    Returns:
+        None
+    """
+    app.setApplicationName(APP_NAME)
+    app.setApplicationDisplayName(APP_NAME)
+    app.setDesktopFileName(APP_ID)
+    app.setOrganizationName(ORGANIZATION_NAME)
+
+
 def run(argv: list[str] | None = None) -> int:
     """
     Function: run
     Description: Starts the QML user interface with the real configuration and runs the
-        event loop. Used when CROSSPATCH_UI=qml is set (the Widgets UI stays the default
+        event loop. Used when BOOSTPIT_UI=qml is set (the Widgets UI stays the default
         until T-057).
 
     Args:
@@ -486,7 +505,7 @@ def run(argv: list[str] | None = None) -> int:
     from crosspatch.ui.i18n import install_translator
 
     app = QApplication(argv if argv is not None else sys.argv)
-    app.setApplicationName("CrossPatch")
+    configure_application(app)
     paths = resolve_app_paths()
     ensure_dirs(paths)
     setup_logging(paths)
@@ -519,6 +538,6 @@ def ui_mode() -> str:
         None
 
     Returns:
-        str: "qml" if CROSSPATCH_UI=qml, otherwise "widgets".
+        str: "qml" if BOOSTPIT_UI=qml, otherwise "widgets".
     """
     return "qml" if os.environ.get(UI_ENV, "").strip().lower() == "qml" else "widgets"

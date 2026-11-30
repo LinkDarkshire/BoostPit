@@ -21,7 +21,7 @@ from crosspatch.constants import KEYRING_ACCOUNT, KEYRING_SERVICE
 
 logger = logging.getLogger(__name__)
 
-KEYRING_ENV_VAR = "CROSSPATCH_KEYRING"
+KEYRING_ENV_VAR = "BOOSTPIT_KEYRING"
 KEYRING_ENV_DISABLED = "none"
 
 
@@ -97,7 +97,7 @@ class SecretStore:
         Function: SecretStore.__init__
         Description: Selects the backend. An injected backend (tests) is used as
             given; otherwise the platform backend is created explicitly.
-            CROSSPATCH_KEYRING=none forces memory-only operation.
+            BOOSTPIT_KEYRING=none forces memory-only operation.
 
         Args:
             service (str): Keyring service name. Defaults to KEYRING_SERVICE.

@@ -34,19 +34,19 @@ def default_server_name() -> str:
     """
     user = _current_user()
     if sys.platform.startswith("win"):
-        return f"crosspatch-{user}"
+        return f"boostpit-{user}"
     runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
     if runtime_dir and hasattr(os, "getuid"):
-        return str(Path(runtime_dir) / f"crosspatch-{os.getuid()}.sock")
+        return str(Path(runtime_dir) / f"boostpit-{os.getuid()}.sock")
     # No runtime dir: never use a fixed name in the shared /tmp; use a private user directory.
     cache_home = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    private_dir = Path(cache_home) / "crosspatch"
+    private_dir = Path(cache_home) / "boostpit"
     try:
         private_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         private_dir.chmod(0o700)
     except OSError:
         logger.warning("Cannot create private socket directory %s", private_dir)
-        return f"crosspatch-{user}"
+        return f"boostpit-{user}"
     return str(private_dir / "instance.sock")
 
 

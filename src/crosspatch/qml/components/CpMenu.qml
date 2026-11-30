@@ -1,7 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Context or overflow menu (DESIGN 6.1): bgOverlay, radius 8, 1 px border. Fill it with CpMenuItem.
 Menu {

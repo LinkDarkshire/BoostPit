@@ -10,6 +10,16 @@ from urllib.parse import urlsplit
 from PySide6.QtCore import Property, QCoreApplication, QObject, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 
+from crosspatch.constants import (
+    APP_NAME,
+    APP_SUBTITLE,
+    APP_VERSION,
+    LICENSE_NAME,
+    RENAME_DATE,
+    SOURCE_URL,
+    UPSTREAM_NAME,
+    UPSTREAM_URL,
+)
 from crosspatch.core.previews import PreviewSource
 from crosspatch.errors import CrossPatchError, LaunchError
 from crosspatch.ui.bridge.dialogs import DialogsBridge
@@ -92,6 +102,34 @@ def is_allowed_external_url(url: str) -> bool:
     return any(host == h or host.endswith("." + h) for h in ALLOWED_EXTERNAL_HOSTS)
 
 
+def _constant_text(value: str) -> Property:
+    """
+    Function: _constant_text
+    Description: Builds a constant read-only string property for QML.
+
+    Args:
+        value (str): The fixed value.
+
+    Returns:
+        Property: A constant QML property returning the value.
+    """
+
+    def getter(self: QObject) -> str:
+        """
+        Function: _constant_text.getter
+        Description: Returns the fixed value of the property.
+
+        Args:
+            self (QObject): The bridge instance (unused).
+
+        Returns:
+            str: The fixed value.
+        """
+        return value
+
+    return Property(str, getter, constant=True)
+
+
 class AppBridge(QObject):
     """
     Class: AppBridge
@@ -100,6 +138,8 @@ class AppBridge(QObject):
         signals (and optional handlers); the Installed controller does the real work.
 
     Attributes:
+        appName, appSubtitle, appVersion, sourceUrl, upstreamName, upstreamUrl, licenseName,
+            renameDate (Property): Constant product identity for QML.
         currentTabChanged (Signal): The tab changed.
         statusTextChanged (Signal): The status line changed.
         pendingChangesChanged (Signal): The unapplied change count changed.
@@ -147,6 +187,16 @@ class AppBridge(QObject):
         self._handle_save_launch: Callable[[], None] | None = None
 
     # ----- properties -------------------------------------------------
+
+    # Constant product identity (docs/ARCHITEKTUR.md section 15.3); QML never hard-codes it.
+    appName = _constant_text(APP_NAME)  # noqa: N815
+    appSubtitle = _constant_text(APP_SUBTITLE)  # noqa: N815
+    appVersion = _constant_text(APP_VERSION)  # noqa: N815
+    sourceUrl = _constant_text(SOURCE_URL)  # noqa: N815
+    upstreamName = _constant_text(UPSTREAM_NAME)  # noqa: N815
+    upstreamUrl = _constant_text(UPSTREAM_URL)  # noqa: N815
+    licenseName = _constant_text(LICENSE_NAME)  # noqa: N815
+    renameDate = _constant_text(RENAME_DATE)  # noqa: N815
 
     def _get_tab(self) -> int:
         """

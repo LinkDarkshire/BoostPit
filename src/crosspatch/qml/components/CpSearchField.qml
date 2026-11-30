@@ -1,6 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import CrossPatch.Bridge 1.0
+import BoostPit.Bridge 1.0
 
 // Search input with magnifier and clear button. Esc clears; Enter emits searchRequested.
 CpTextField {
