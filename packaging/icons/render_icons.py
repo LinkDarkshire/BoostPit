@@ -25,6 +25,9 @@ ASSETS = ROOT / "src" / "crosspatch" / "assets"
 LOGO_DIR = ASSETS / "logo"
 MARK_SVG = LOGO_DIR / "crosspatch-mark.svg"
 MARK_SMALL_SVG = LOGO_DIR / "crosspatch-mark-small.svg"
+WORDMARK_SVG = LOGO_DIR / "boostpit-wordmark.svg"
+LOGO_SVG = LOGO_DIR / "boostpit-logo.svg"
+WORDMARK_HEIGHTS = (64, 96, 128)  # roughly 100 %, 150 % and 200 % of a 64 px header logo
 # Generated rasters are build outputs: written to build/, never committed (ADR-030).
 ICON_DIR = ROOT / "build" / "icons" / "hicolor"
 UI_ICON_DIR = ASSETS / "icons"
@@ -80,6 +83,36 @@ def render_mark(size: int) -> QImage:
     """
     svg = MARK_SMALL_SVG if size <= SMALL_MAX else MARK_SVG
     return render_svg(svg, size, size)
+
+
+def render_wordmarks(out_dir: Path = ROOT / "build" / "icons") -> list[Path]:
+    """
+    Function: render_wordmarks
+    Description: Renders the BoostPit wordmark and the combined logo as PNG previews
+        at three heights (100/150/200 percent) into the build directory.
+
+    Args:
+        out_dir (Path): Directory receiving boostpit-<name>-<height>.png files.
+
+    Returns:
+        list[Path]: All written files.
+
+    Raises:
+        ValueError: If one of the SVGs is invalid.
+        OSError: If a PNG cannot be encoded or written.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for name, svg in (("wordmark", WORDMARK_SVG), ("logo", LOGO_SVG)):
+        probe = QSvgRenderer(str(svg))
+        if not probe.isValid():
+            raise ValueError(f"invalid SVG: {svg}")
+        ratio = probe.defaultSize().width() / probe.defaultSize().height()
+        for height in WORDMARK_HEIGHTS:
+            target = out_dir / f"boostpit-{name}-{height}.png"
+            target.write_bytes(image_to_png_bytes(render_svg(svg, round(height * ratio), height)))
+            written.append(target)
+    return written
 
 
 def image_to_png_bytes(image: QImage) -> bytes:
@@ -244,7 +277,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.contact_sheet is not None:
         print(render_contact_sheet(target=args.contact_sheet))
         return 0
-    for path in render_all():
+    for path in [*render_all(), *render_wordmarks()]:
         print(path.relative_to(ROOT))
     return 0
 
