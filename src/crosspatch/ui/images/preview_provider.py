@@ -1,36 +1,34 @@
-"""Asynchronous QML image provider for mod preview images (docs/DESIGN.md section 9)."""
+"""Preview images for QML without Python code in Qt's pixmap loader thread (T-101).
+
+Loading and decoding run in own Python threads. The finished QImage is stored in a cache that
+lives in the GUI thread. QML gets it through a synchronous image provider that only reads this
+cache (``Image.asynchronous: false``), addressed by ``image://preview/<id>?rev=<n>``. The worker
+threads never touch a QObject, so no signal/slot lock is taken outside the GUI thread
+(docs/ARCHITEKTUR.md section 5.11).
+"""
 
 from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
+import itertools
 import logging
 import os
+import queue
 import re
 import stat
 import threading
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable
-from functools import partial
 from pathlib import Path
 from typing import Final, Literal
 from urllib.parse import parse_qs
 
-from PySide6.QtCore import (
-    QCoreApplication,
-    QEvent,
-    QEventLoop,
-    QObject,
-    QSize,
-    QThreadPool,
-)
+from PySide6.QtCore import QObject, QSize, QTimer, Signal, Slot
 from PySide6.QtGui import QImage
-from PySide6.QtQuick import (
-    QQuickAsyncImageProvider,
-    QQuickImageResponse,
-    QQuickTextureFactory,
-)
+from PySide6.QtQuick import QQuickImageProvider
 
 from crosspatch.core.previews import (
     MAX_PREVIEW_BYTES,
@@ -42,26 +40,32 @@ from crosspatch.errors import GameBananaError, ImageDecodeError
 from crosspatch.gamebanana.api import GameBananaApi
 from crosspatch.gamebanana.cache import DiskCache
 from crosspatch.gamebanana.client import GameBananaClient
-from crosspatch.ui.images.decode import decode_scaled
-from crosspatch.ui.workers import Worker, keep_alive
+from crosspatch.ui.images.decode import decode_scaled, preload_image_plugins
 
 _LOG = logging.getLogger(__name__)
 
 IMAGE_TTL: Final = 7 * 24 * 60 * 60
-MAX_IMAGE_WORKERS: Final = 4
-# Seconds a destroyed response's Python wrapper is kept so ~QObject can finish safely.
-# A heuristic: the C++ destructor normally ends within microseconds after "destroyed".
-RELEASE_DELAY_S: Final = 1.0
+MAX_IMAGE_WORKERS: Final = 6
+MAX_CACHE_BYTES: Final = 128 * 1024 * 1024
+MAX_DELIVERIES_PER_TICK: Final = 4
+PUMP_INTERVAL_MS: Final = 20
+FAILED_RETRY_S: Final = 30.0
 DEFAULT_SIZE: Final = QSize(530, 298)
+MAX_TARGET_EDGE: Final = 4096
+DRAIN_TIMEOUT_MS: Final = 1000
+URL_PREFIX: Final = "image://preview/"
 _REF_RE = re.compile(r"(Mod|Sound|Wip):([1-9][0-9]{0,11})")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]+")
 _KINDS: Final = ("local", "remote", "gb")
+# Process-wide revision counter: a URL is never reused, not even by another engine, so Qt's
+# global pixmap cache cannot return a stale image for it.
+_REVISIONS = itertools.count(1)
 
 
 class PreviewCancelled(Exception):  # noqa: N818 - internal control flow marker
     """
     Class: PreviewCancelled
-    Description: Raised inside a worker when the response was cancelled.
+    Description: Raised inside a worker when the request was cancelled.
 
     Attributes:
         None
@@ -84,16 +88,17 @@ def preview_url(source: PreviewSource, mode: Literal["cover", "contain"] = "cove
         return ""
     token = base64.urlsafe_b64encode(source.location.encode("utf-8")).decode("ascii").rstrip("=")
     suffix = "?mode=contain" if mode == "contain" else ""
-    return f"image://preview/{source.kind}/{token}{suffix}"
+    return f"{URL_PREFIX}{source.kind}/{token}{suffix}"
 
 
 def parse_preview_id(image_id: str) -> tuple[PreviewSource, Literal["cover", "contain"]]:
     """
     Function: parse_preview_id
-    Description: Parses the id part of an image://preview URL.
+    Description: Parses the id part of an image://preview URL (a "rev" query parameter is
+        ignored).
 
     Args:
-        image_id (str): "<kind>/<base64>[?mode=contain]".
+        image_id (str): "<kind>/<base64>[?mode=contain][&rev=<n>]".
 
     Returns:
         tuple[PreviewSource, Literal["cover", "contain"]]: Source (empty seed) and mode.
@@ -116,304 +121,412 @@ def parse_preview_id(image_id: str) -> tuple[PreviewSource, Literal["cover", "co
     return PreviewSource(kind, location, ""), mode  # type: ignore[arg-type]
 
 
-class PreviewResponse(QQuickImageResponse):
+def canonical_key(image_id: str) -> str:
     """
-    Class: PreviewResponse
-    Description: Response of one image request. The work runs in the provider pool;
-        the result is handed over in the thread this object lives in.
+    Function: canonical_key
+    Description: Reduces an image id to the cache key: path plus the scaling mode, without the
+        revision parameter.
+
+    Args:
+        image_id (str): "<kind>/<base64>[?mode=contain][&rev=<n>]".
+
+    Returns:
+        str: "<kind>/<base64>" or "<kind>/<base64>?mode=contain".
+    """
+    path, _, query = image_id.partition("?")
+    contain = parse_qs(query).get("mode") == ["contain"]
+    return f"{path}?mode=contain" if contain else path
+
+
+class _Job:
+    """
+    Class: _Job
+    Description: One queued or running image request.
 
     Attributes:
-        None
+        key (str): Cache key of the image.
+        size (QSize): Target size in pixels.
+        cancel (threading.Event): Set when nobody wants the result any more.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, key: str, size: QSize) -> None:
         """
-        Function: PreviewResponse.__init__
-        Description: Creates an empty response.
+        Function: _Job.__init__
+        Description: Creates a job.
 
         Args:
-            None
+            key (str): Cache key of the image.
+            size (QSize): Target size in pixels.
 
         Returns:
             None
         """
-        super().__init__()
-        self._image = QImage()
-        self._error = ""
-        self._cancelled = False
-        self._done = False
-        self._worker: Worker | None = None
-
-    def start(self, worker: Worker, pool: QThreadPool) -> None:
-        """
-        Function: PreviewResponse.start
-        Description: Connects the worker signals and queues it in the pool.
-
-        Args:
-            worker (Worker): Worker that produces a QImage.
-            pool (QThreadPool): Pool to run it in.
-
-        Returns:
-            None
-        """
-        self._worker = worker
-        worker.signals.result.connect(self._on_result)
-        worker.signals.error.connect(self._on_error)
-        # The worker (and its signal object) must outlive run(): a slot of this response may
-        # drop self._worker in another thread while the pool thread is still emitting.
-        keep_alive(worker)
-        pool.start(worker)
-
-    def _on_result(self, image: object) -> None:
-        """
-        Function: PreviewResponse._on_result
-        Description: Stores the image and announces completion unless cancelled.
-
-        Args:
-            image (object): The decoded QImage.
-
-        Returns:
-            None
-        """
-        if isinstance(image, QImage) and not self._cancelled:
-            self._image = image
-        self._finish()
-
-    def _on_error(self, exc: object) -> None:
-        """
-        Function: PreviewResponse._on_error
-        Description: Stores a short error text and announces completion.
-
-        Args:
-            exc (object): The exception raised in the worker.
-
-        Returns:
-            None
-        """
-        if not self._cancelled:
-            self._error = type(exc).__name__
-        _LOG.debug("Preview request failed: %s", exc)
-        self._finish()
-
-    def _finish(self) -> None:
-        """
-        Function: PreviewResponse._finish
-        Description: Emits finished exactly once when the worker ends, also after cancel()
-            (Qt requires it so the engine can release the response).
-
-        Args:
-            None
-
-        Returns:
-            None
-        """
-        self._worker = None
-        if self._done:
-            return
-        self._done = True
-        if self._cancelled:
-            self._image = QImage()
-            self._error = "Cancelled"
-        self.finished.emit()
-
-    def textureFactory(self) -> QQuickTextureFactory:  # noqa: N802 - Qt API
-        """
-        Function: PreviewResponse.textureFactory
-        Description: Provides the decoded image to the scene graph.
-
-        Args:
-            None
-
-        Returns:
-            QQuickTextureFactory: Factory wrapping the image (null image on error).
-        """
-        return QQuickTextureFactory.textureFactoryForImage(self._image)
-
-    def errorString(self) -> str:  # noqa: N802 - Qt API
-        """
-        Function: PreviewResponse.errorString
-        Description: Returns the error text; QML then keeps the placeholder.
-
-        Args:
-            None
-
-        Returns:
-            str: Error class name or "" on success.
-        """
-        return self._error
-
-    def cancel(self) -> None:
-        """
-        Function: PreviewResponse.cancel
-        Description: Discards the result and asks the worker to stop.
-
-        Args:
-            None
-
-        Returns:
-            None
-        """
-        self._cancelled = True
-        if self._worker is not None:
-            self._worker.cancel()
+        self.key = key
+        self.size = size
+        self.cancel = threading.Event()
 
 
-class PreviewProvider(QQuickAsyncImageProvider):
+class PreviewStore(QObject):
     """
-    Class: PreviewProvider
-    Description: Serves image://preview/... requests. Remote images come only from
-        images.gamebanana.com through GameBananaClient.get_bytes (disk cache, stale
-        entries when offline), local images only from inside the mods folder.
-        Decoding always happens in an own pool of four threads.
+    Class: PreviewStore
+    Description: GUI-thread owner of the preview cache and the QML-facing API (QML singleton
+        "Previews"). Remote images come only from images.gamebanana.com through
+        GameBananaClient.get_bytes (disk cache, stale entries when offline), local images only
+        from inside the mods folder. Loading and decoding run in daemon threads that never use
+        Qt objects; their results are handed to the GUI thread through a queue that a timer
+        drains in small batches.
 
     Attributes:
-        pool (QThreadPool): Pool for image workers (max 4 threads).
+        ready (Signal): Emitted with (source URL, URL with revision) when an image arrived.
     """
+
+    ready = Signal(str, str)
 
     def __init__(
         self,
         client: GameBananaClient,
-        mods_root: Callable[[], Path],
+        mods_root: Callable[[], Path | None],
         *,
         cache: DiskCache | None = None,
         api: GameBananaApi | None = None,
-        pool: QThreadPool | None = None,
+        workers: int = MAX_IMAGE_WORKERS,
+        max_cache_bytes: int = MAX_CACHE_BYTES,
         parent: QObject | None = None,
     ) -> None:
         """
-        Function: PreviewProvider.__init__
-        Description: Creates the provider.
+        Function: PreviewStore.__init__
+        Description: Creates the store. Must be created in the GUI thread. Worker threads are
+            started lazily on the first request.
 
         Args:
             client (GameBananaClient): Client used for image downloads.
-            mods_root (Callable[[], Path]): Returns the current mods folder.
+            mods_root (Callable[[], Path | None]): Returns the current mods folder; None or a
+                missing folder rejects local previews.
             cache (DiskCache | None): Disk cache of the client; used for stale
                 fallback and for remembering looked-up image URLs.
             api (GameBananaApi | None): API for the "gb" backfill; None disables it.
-            pool (QThreadPool | None): Pool to use; an own pool with 4 threads if None.
+            workers (int): Number of loader threads. Defaults to MAX_IMAGE_WORKERS.
+            max_cache_bytes (int): Size limit of the in-memory image cache.
             parent (QObject | None): Qt parent.
 
         Returns:
             None
         """
-        super().__init__()
-        del parent
+        super().__init__(parent)
         self._client = client
         self._mods_root = mods_root
         self._cache = cache
-        self._live: dict[int, PreviewResponse] = {}
-        self._dead: deque[tuple[int, float]] = deque()
         self._api = api
-        if pool is None:
-            pool = QThreadPool()
-            pool.setMaxThreadCount(MAX_IMAGE_WORKERS)
-        self.pool = pool
+        preload_image_plugins()
+        self._max_workers = max(1, workers)
+        self._max_cache_bytes = max_cache_bytes
+        # Thread-shared state (guarded by _cond).
+        self._cond = threading.Condition()
+        self._queue: deque[_Job] = deque()
+        self._threads: list[threading.Thread] = []
+        self._running = 0
+        self._closed = False
+        self._done: queue.SimpleQueue[tuple[_Job, QImage | None, str]] = queue.SimpleQueue()
+        # GUI-thread state.
+        self._images: OrderedDict[str, QImage] = OrderedDict()
+        self._bytes = 0
+        self._rev: dict[str, int] = {}
+        self._jobs: dict[str, _Job] = {}
+        self._wanted: dict[str, dict[str, int]] = {}
+        self._failed: dict[str, tuple[float, str]] = {}
+        self._timer = QTimer(self)
+        self._timer.setInterval(PUMP_INTERVAL_MS)
+        self._timer.timeout.connect(self.pump)
 
-    def requestImageResponse(  # noqa: N802 - Qt API
-        self,
-        id: str,
-        requestedSize: QSize,  # noqa: A002, N803 - Qt API names
-    ) -> QQuickImageResponse:
+    # ----- QML API (GUI thread) ---------------------------------------
+
+    @Slot(str, int, int, result=str)
+    def request(self, source: str, width: int, height: int) -> str:
         """
-        Function: PreviewProvider.requestImageResponse
-        Description: Starts loading and decoding one preview image.
+        Function: PreviewStore.request
+        Description: Asks for a preview image. Sources that are not image://preview URLs are
+            returned unchanged. A cached image is returned at once; otherwise loading starts
+            and ready is emitted when the image arrived.
 
         Args:
-            id (str): "<kind>/<urlsafe-base64(location)>[?mode=contain]".
-            requestedSize (QSize): sourceSize from QML; a default 16:9 size if invalid.
+            source (str): Image source URL from QML.
+            width (int): Wanted width in pixels (0 or less: default size).
+            height (int): Wanted height in pixels (0 or less: default size).
 
         Returns:
-            QQuickImageResponse: Response that finishes when the image is ready.
+            str: URL for the Image element, or "" while the image is loading or if it failed.
         """
-        size = (
-            requestedSize
-            if requestedSize.isValid() and not requestedSize.isEmpty()
-            else DEFAULT_SIZE
-        )
-        response = PreviewResponse()
-        # Qt keeps only the C++ object; without a Python reference the wrapper could be
-        # collected while the loader thread still calls its virtual methods (crash).
-        # The reference is dropped when the C++ object is destroyed.
-        self._prune()
-        key = hash(response)
-        self._live[key] = response
-        response.destroyed.connect(partial(self._release, key))
-        worker = Worker(self._load, id, size)
-        response.start(worker, self.pool)
-        return response
+        if not source.startswith(URL_PREFIX):
+            return source
+        key = canonical_key(source[len(URL_PREFIX) :])
+        sources = self._wanted.setdefault(key, {})
+        sources[source] = sources.get(source, 0) + 1
+        if key in self._images:
+            self._images.move_to_end(key)
+            return self._url_for(source, key)
+        failed = self._failed.get(key)
+        if failed is not None:
+            if time.monotonic() - failed[0] < FAILED_RETRY_S:
+                return ""
+            del self._failed[key]
+        job = self._jobs.get(key)
+        if job is None or job.cancel.is_set():
+            size = (
+                QSize(min(width, MAX_TARGET_EDGE), min(height, MAX_TARGET_EDGE))
+                if width > 0 and height > 0
+                else DEFAULT_SIZE
+            )
+            self._enqueue(_Job(key, size))
+        return ""
 
-    def drain(self, timeout_ms: int = 2000) -> bool:
+    @Slot(str)
+    def release(self, source: str) -> None:
         """
-        Function: PreviewProvider.drain
-        Description: Lets the event loop run until all image requests are finished or released
-            by Qt (cancelled requests finish quickly). Call it before the QML engine is
-            deleted: Qt's global pixmap cache must not keep entries of requests that die
-            with the engine.
+        Function: PreviewStore.release
+        Description: Tells that one user of a source URL is gone. If nobody wants the image
+            any more, a queued request is dropped and a running one is cancelled.
+
+        Args:
+            source (str): The URL that was passed to request.
+
+        Returns:
+            None
+        """
+        if not source.startswith(URL_PREFIX):
+            return
+        key = canonical_key(source[len(URL_PREFIX) :])
+        sources = self._wanted.get(key)
+        if sources is None or source not in sources:
+            return
+        sources[source] -= 1
+        if sources[source] <= 0:
+            del sources[source]
+        if sources:
+            return
+        del self._wanted[key]
+        job = self._jobs.pop(key, None)
+        if job is not None:
+            job.cancel.set()
+            with self._cond, contextlib.suppress(ValueError):
+                self._queue.remove(job)
+
+    def lookup(self, image_id: str) -> QImage:
+        """
+        Function: PreviewStore.lookup
+        Description: Returns the cached image for an image id. Called by the synchronous
+            provider in the GUI thread; never loads anything.
+
+        Args:
+            image_id (str): The id part of an image://preview URL.
+
+        Returns:
+            QImage: The cached image, or a null image if there is none.
+        """
+        key = canonical_key(image_id)
+        image = self._images.get(key)
+        if image is None:
+            return QImage()
+        self._images.move_to_end(key)
+        return image
+
+    def _url_for(self, source: str, key: str) -> str:
+        """
+        Function: PreviewStore._url_for
+        Description: Adds the current revision to a source URL so QML reloads it.
+
+        Args:
+            source (str): Source URL as requested by QML (revision parameter excluded).
+            key (str): Cache key of the image.
+
+        Returns:
+            str: ``<source>?rev=<n>`` or ``<source>&rev=<n>``.
+        """
+        joiner = "&" if "?" in source else "?"
+        return f"{source}{joiner}rev={self._rev.get(key, 0)}"
+
+    # ----- queue and delivery (GUI thread) -----------------------------
+
+    def _enqueue(self, job: _Job) -> None:
+        """
+        Function: PreviewStore._enqueue
+        Description: Queues a job (newest first) and makes sure threads and timer run.
+
+        Args:
+            job (_Job): The job to queue.
+
+        Returns:
+            None
+        """
+        old = self._jobs.get(job.key)
+        if old is not None:
+            old.cancel.set()
+        self._jobs[job.key] = job
+        with self._cond:
+            if self._closed:
+                self._jobs.pop(job.key, None)
+                return
+            self._queue.appendleft(job)
+            idle = len(self._threads) - self._running
+            if len(self._threads) < self._max_workers and idle < len(self._queue):
+                thread = threading.Thread(
+                    target=self._worker_loop, name="preview-loader", daemon=True
+                )
+                self._threads.append(thread)
+                thread.start()
+            self._cond.notify()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def pump(self) -> None:
+        """
+        Function: PreviewStore.pump
+        Description: Takes finished results from the worker threads and publishes at most
+            MAX_DELIVERIES_PER_TICK of them; stops the timer when nothing is pending.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        delivered = 0
+        while delivered < MAX_DELIVERIES_PER_TICK:
+            try:
+                job, image, error = self._done.get_nowait()
+            except queue.Empty:
+                break
+            if self._jobs.get(job.key) is not job:
+                continue  # abandoned or replaced meanwhile
+            del self._jobs[job.key]
+            if image is None:
+                _LOG.debug("Preview request failed: %s", error)
+                self._failed[job.key] = (time.monotonic(), error)
+                continue
+            self._store(job.key, image)
+            delivered += 1
+            for source in list(self._wanted.get(job.key, ())):
+                self.ready.emit(source, self._url_for(source, job.key))
+        now = time.monotonic()
+        for failed_key in [k for k, (at, _e) in self._failed.items() if now - at >= FAILED_RETRY_S]:
+            del self._failed[failed_key]
+        for rev_key in [k for k in self._rev if k not in self._images and k not in self._wanted]:
+            del self._rev[rev_key]
+        if not self._jobs and self._done.empty():
+            self._timer.stop()
+
+    def _store(self, key: str, image: QImage) -> None:
+        """
+        Function: PreviewStore._store
+        Description: Puts an image into the cache, assigns a new revision and evicts the least
+            recently used images beyond the size limit.
+
+        Args:
+            key (str): Cache key.
+            image (QImage): The decoded image.
+
+        Returns:
+            None
+        """
+        previous = self._images.pop(key, None)
+        if previous is not None:
+            self._bytes -= previous.sizeInBytes()
+        self._images[key] = image
+        self._bytes += image.sizeInBytes()
+        self._rev[key] = next(_REVISIONS)
+        # Images that are still wanted (shown) are never evicted.
+        for old_key in list(self._images):
+            if self._bytes <= self._max_cache_bytes:
+                break
+            if old_key == key or old_key in self._wanted:
+                continue
+            self._bytes -= self._images.pop(old_key).sizeInBytes()
+            self._rev.pop(old_key, None)
+
+    # ----- worker threads ----------------------------------------------
+
+    def _worker_loop(self) -> None:
+        """
+        Function: PreviewStore._worker_loop
+        Description: Thread body: takes jobs from the queue until the store is closed. Uses no
+            Qt object, only plain Python synchronisation.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        while True:
+            with self._cond:
+                while not self._queue and not self._closed:
+                    self._cond.wait()
+                if self._closed:
+                    return
+                job = self._queue.popleft()
+                self._running += 1
+            try:
+                if job.cancel.is_set():
+                    continue
+                try:
+                    result: tuple[_Job, QImage | None, str] = (
+                        job,
+                        self._load(job.key, job.size, job.cancel),
+                        "",
+                    )
+                except PreviewCancelled:
+                    continue
+                except Exception as exc:  # noqa: BLE001 - a worker must never die
+                    result = (job, None, type(exc).__name__)
+                self._done.put(result)
+            finally:
+                with self._cond:
+                    self._running -= 1
+                    self._cond.notify_all()
+
+    def close(self) -> None:
+        """
+        Function: PreviewStore.close
+        Description: Cancels all requests and ends the worker threads. Call in the GUI thread.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        with self._cond:
+            self._closed = True
+            self._queue.clear()
+            self._cond.notify_all()
+        for job in self._jobs.values():
+            job.cancel.set()
+        self._jobs.clear()
+        self._timer.stop()
+
+    def drain(self, timeout_ms: int = DRAIN_TIMEOUT_MS) -> bool:
+        """
+        Function: PreviewStore.drain
+        Description: Closes the store and waits until running loads have ended. Call it before
+            the QML engine is deleted.
 
         Args:
             timeout_ms (int): Longest wait in milliseconds.
 
         Returns:
-            bool: True if no request is left.
+            bool: True if no worker is still running.
         """
+        self.close()
         deadline = time.monotonic() + timeout_ms / 1000
-        while (self._pending() or self.pool.activeThreadCount()) and time.monotonic() < deadline:
-            QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-            QCoreApplication.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
-            self._prune()
-        return not self._pending()
-
-    def _pending(self) -> bool:
-        """
-        Function: PreviewProvider._pending
-        Description: Tells whether responses exist whose C++ object is still alive.
-
-        Args:
-            None
-
-        Returns:
-            bool: True if at least one response has not been destroyed yet.
-        """
-        return len(self._live) > len(self._dead)
-
-    def _release(self, key: int, *_args: object) -> None:
-        """
-        Function: PreviewProvider._release
-        Description: Called when the C++ object of a response is being destroyed (possibly in
-            the Qt loader thread, from inside ~QObject). The Python wrapper must not be freed
-            here: its C++ destructor is still running. The key is only queued and the wrapper
-            is dropped later by _prune.
-
-        Args:
-            key (int): Key under which the response was stored.
-
-        Returns:
-            None
-        """
-        self._dead.append((key, time.monotonic()))
-
-    def _prune(self, min_age: float = RELEASE_DELAY_S) -> None:
-        """
-        Function: PreviewProvider._prune
-        Description: Drops the Python references of responses that were destroyed at least
-            min_age seconds ago (the C++ destructor has finished by then).
-
-        Args:
-            min_age (float): Minimum age in seconds.
-
-        Returns:
-            None
-        """
-        now = time.monotonic()
-        while self._dead and now - self._dead[0][1] >= min_age:
-            key, _ = self._dead.popleft()
-            self._live.pop(key, None)
+        with self._cond:
+            while self._running and (left := deadline - time.monotonic()) > 0:
+                self._cond.wait(left)
+            return self._running == 0
 
     def _load(self, image_id: str, size: QSize, cancel: threading.Event) -> QImage:
         """
-        Function: PreviewProvider._load
+        Function: PreviewStore._load
         Description: Worker body: resolves the source, fetches the bytes and decodes
-            them. Runs in a pool thread.
+            them. Runs in a loader thread (no Qt objects).
 
         Args:
             image_id (str): The id part of the image URL.
@@ -447,7 +560,7 @@ class PreviewProvider(QQuickAsyncImageProvider):
 
     def _read_local(self, location: str) -> bytes:
         """
-        Function: PreviewProvider._read_local
+        Function: PreviewStore._read_local
         Description: Reads a local preview file after checking that it lies inside
             the mods folder. The file is opened without blocking (so a FIFO cannot
             hang the worker) and type and size are checked on the open handle,
@@ -464,7 +577,10 @@ class PreviewProvider(QQuickAsyncImageProvider):
                 regular file, too large or unreadable.
         """
         try:
-            root = self._mods_root().resolve()
+            configured = self._mods_root()
+            if configured is None or not str(configured):
+                raise ImageDecodeError("No mods folder configured")
+            root = configured.resolve()
             path = Path(location).resolve()
             if not path.is_relative_to(root):
                 raise ImageDecodeError("Local preview outside the mods folder")
@@ -493,7 +609,7 @@ class PreviewProvider(QQuickAsyncImageProvider):
 
     def _fetch_remote(self, url: str, cancel: threading.Event) -> bytes:
         """
-        Function: PreviewProvider._fetch_remote
+        Function: PreviewStore._fetch_remote
         Description: Loads an image through the client (7 day disk cache). If that
             fails, an expired cache entry is used instead.
 
@@ -524,7 +640,7 @@ class PreviewProvider(QQuickAsyncImageProvider):
 
     def _lookup_url(self, reference: str) -> str:
         """
-        Function: PreviewProvider._lookup_url
+        Function: PreviewStore._lookup_url
         Description: Resolves "<Type>:<id>" to a preview image URL via ProfilePage
             and remembers it only in the disk cache (info.json stays unchanged).
 
@@ -553,3 +669,51 @@ class PreviewProvider(QQuickAsyncImageProvider):
         if self._cache is not None:
             self._cache.put(key, entry["url"].encode("utf-8"))
         return entry["url"]
+
+
+class PreviewProvider(QQuickImageProvider):
+    """
+    Class: PreviewProvider
+    Description: Synchronous QML image provider for image://preview/. It only reads the
+        PreviewStore cache and must be used by Image elements with ``asynchronous: false``, so
+        every call runs in the GUI thread. It is deliberately not an async provider: no Python
+        code may run in Qt's pixmap loader thread (T-101).
+
+    Attributes:
+        None
+    """
+
+    def __init__(self, store: PreviewStore) -> None:
+        """
+        Function: PreviewProvider.__init__
+        Description: Creates the provider.
+
+        Args:
+            store (PreviewStore): The store whose cache is served.
+
+        Returns:
+            None
+        """
+        super().__init__(QQuickImageProvider.ImageType.Image)
+        self._store = store
+
+    def requestImage(  # noqa: N802 - Qt override
+        self,
+        id: str,
+        size: QSize,
+        requestedSize: QSize,  # noqa: A002, N803 - Qt API names
+    ) -> QImage:
+        """
+        Function: PreviewProvider.requestImage
+        Description: Returns the cached image for an id. A null image (QML keeps the
+            placeholder) is returned if the image is not cached.
+
+        Args:
+            id (str): "<kind>/<urlsafe-base64(location)>[?mode=contain][&rev=<n>]".
+            size (QSize): Output size reported to QML (unused in Python bindings).
+            requestedSize (QSize): sourceSize from QML (unused; images are decoded to size).
+
+        Returns:
+            QImage: The cached image or a null image.
+        """
+        return self._store.lookup(id)

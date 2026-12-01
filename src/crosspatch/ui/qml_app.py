@@ -37,7 +37,7 @@ from crosspatch.ui.bridge.browser import BrowserController
 from crosspatch.ui.bridge.dialogs import DialogsBridge
 from crosspatch.ui.bridge.theme import ThemeBridge
 from crosspatch.ui.images.icon_provider import IconProvider, LogoProvider, logo_dir
-from crosspatch.ui.images.preview_provider import PreviewProvider
+from crosspatch.ui.images.preview_provider import PreviewProvider, PreviewStore
 from crosspatch.ui.style.fonts import load_fonts
 
 _LOG = logging.getLogger(__name__)
@@ -198,6 +198,7 @@ def _register_types() -> None:
         ("App", AppBridge),
         ("Dialogs", DialogsBridge),
         ("Browser", BrowserController),
+        ("Previews", PreviewStore),
     ):
         qmlRegisterSingletonType(cls, MODULE_URI, 1, 0, name, _singleton_for(name))  # type: ignore[call-overload]
     _REGISTERED = True
@@ -403,19 +404,24 @@ def create_engine(
     _register_types()
     engine = QQmlApplicationEngine()
     pointer = shiboken6.getCppPointer(engine)[0]
+    mods_folder = str(ctx.config.get("mods_folder", "") or "")
+    # An empty setting must not become the current directory (Path("") resolves to it).
+    preview_store = PreviewStore(
+        ctx.client, lambda: Path(mods_folder) if mods_folder else None, api=api
+    )
     _INSTANCES[pointer] = {
         "Theme": theme,
         "App": app_bridge,
         "Dialogs": dialogs,
         "Browser": browser,
+        "Previews": preview_store,
     }
     factory = _BlockedFactory()
     engine.setNetworkAccessManagerFactory(factory)
     engine.addImportPath(str(root))
     icon_provider = IconProvider()
     logo_provider = LogoProvider()
-    mods_root = Path(str(ctx.config.get("mods_folder", "") or ""))
-    preview_provider = PreviewProvider(ctx.client, lambda: mods_root, api=api, pool=ctx.pool)
+    preview_provider = PreviewProvider(preview_store)
     engine.addImageProvider("icon", icon_provider)
     engine.addImageProvider("logo", logo_provider)
     engine.addImageProvider("preview", preview_provider)
@@ -429,6 +435,7 @@ def create_engine(
         factory,
         icon_provider,
         logo_provider,
+        preview_store,
         preview_provider,
     )
     engine.cp_owns_browser = owns_browser  # type: ignore[attr-defined]

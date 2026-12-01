@@ -18,9 +18,8 @@ class WorkerSignals(QObject):
     """
     Class: WorkerSignals
     Description: Signals emitted by a Worker. The thread in which this object is created
-        decides where connected callables run: normally the GUI thread. The preview provider
-        creates its workers in the Qt image loader thread, so its callbacks run there. The
-        Worker must be kept alive (see keep_alive) until finished was delivered.
+        decides where connected callables run: the GUI thread. Workers must be created and
+        connected only in the GUI thread (never in Qt's image loader thread, T-101).
 
     Attributes:
         result (Signal): Emitted with the return value of the function.
@@ -33,23 +32,6 @@ class WorkerSignals(QObject):
     error = Signal(object)
     progress = Signal(int, str)
     finished = Signal()
-
-
-def keep_alive(worker: Worker) -> None:
-    """
-    Function: keep_alive
-    Description: Holds a reference to a started worker until its finished signal is delivered,
-        so that its signal object cannot be destroyed in another thread while run() is still
-        emitting.
-
-    Args:
-        worker (Worker): The worker that is about to be started.
-
-    Returns:
-        None
-    """
-    _ACTIVE.add(worker)
-    worker.signals.finished.connect(lambda: _ACTIVE.discard(worker))
 
 
 class Worker(QRunnable):

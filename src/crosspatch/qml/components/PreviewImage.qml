@@ -17,6 +17,27 @@ Item {
     // True once the image is displayed.
     readonly property bool loaded: image.status === Image.Ready
     readonly property alias status: image.status
+    // Source URL that was handed to the Previews store (for release on change/destruction).
+    property string requested: ""
+
+    // Asks the Previews store for the image; image://preview URLs resolve when the store has
+    // the decoded image (ready signal), other URLs are used as they are.
+    function refresh(): void {
+        const src = root.source.toString();
+        if (src === root.requested)
+            return;
+        if (root.requested !== "")
+            Previews.release(root.requested);
+        root.requested = src;
+        image.source = src === "" ? "" : Previews.request(src, Math.round(root.width * Screen.devicePixelRatio), Math.round(root.height * Screen.devicePixelRatio));
+    }
+
+    onSourceChanged: root.refresh()
+    Component.onCompleted: root.refresh()
+    Component.onDestruction: {
+        if (root.requested !== "")
+            Previews.release(root.requested);
+    }
 
     implicitWidth: Theme.metrics.cardMinW
     implicitHeight: Math.round(root.width * 9 / 16)
@@ -79,14 +100,24 @@ Item {
         }
     }
 
+    Connections {
+        target: Previews
+
+        function onReady(source: string, url: string): void {
+            if (source === root.requested)
+                image.source = url;
+        }
+    }
+
+    // The image is served synchronously from the Previews cache (GUI thread only, T-101):
+    // never set asynchronous: true here, that would run Python in Qt's pixmap loader thread.
     Image {
         id: image
 
         anchors.fill: parent
-        source: root.source
         sourceSize: Qt.size(root.width * Screen.devicePixelRatio, root.height * Screen.devicePixelRatio)
         fillMode: Image.PreserveAspectCrop
-        asynchronous: true
+        asynchronous: false
         cache: true
         visible: root.loaded
     }
