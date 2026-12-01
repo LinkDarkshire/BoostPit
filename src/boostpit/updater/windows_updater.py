@@ -1,11 +1,15 @@
+import ntpath
 import os
 import sys
 import platform
+import shlex
 import shutil
 import subprocess
 import threading
 import time
 from pathlib import Path
+import logging
+import zipfile
 
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QProgressBar, QMessageBox
 from PySide6.QtCore import Signal, QObject, Qt
@@ -13,8 +17,79 @@ from PySide6.QtCore import Signal, QObject, Qt
 from ..constants import APP_NAME
 from ..legacy.constants_legacy import APP_VERSION
 from ..legacy.config_legacy import is_packaged
-from ..legacy import util as Util
 from . import app_update
+
+_LOG = logging.getLogger(__name__)
+
+MAX_EXTRACT_BYTES = 2 * 1024**3
+MAX_EXTRACT_ENTRIES = 20000
+MAX_COMPRESSION_RATIO = 1000
+_BAT_FORBIDDEN_CHARS = frozenset('%"^&|<>!\r\n\x00')
+_SH_FORBIDDEN_CHARS = frozenset("\r\n\x00")
+
+
+def _check_zip_limits(infos: list[zipfile.ZipInfo]) -> None:
+    """
+    Function: _check_zip_limits
+    Description: Rejects archives with too many entries, too large an unpacked size
+        or a suspicious compression ratio (zip bomb) before anything is extracted.
+
+    Args:
+        infos (list[zipfile.ZipInfo]): Member list of the archive.
+
+    Returns:
+        None
+
+    Raises:
+        ValueError: If a limit is exceeded.
+    """
+    if len(infos) > MAX_EXTRACT_ENTRIES:
+        raise ValueError("The update package contains too many files.")
+    total = sum(i.file_size for i in infos)
+    if total > MAX_EXTRACT_BYTES:
+        raise ValueError("The update package is too large when unpacked.")
+    for info in infos:
+        if info.file_size > 1024 * 1024 and info.file_size > MAX_COMPRESSION_RATIO * max(
+            info.compress_size, 1
+        ):
+            raise ValueError("The update package has a suspicious compression ratio.")
+
+
+def _bat_encoding() -> str:
+    """
+    Function: _bat_encoding
+    Description: Returns the encoding cmd.exe uses to read batch files: the OEM code
+        page on Windows (the "oem" codec exists only there), UTF-8 elsewhere.
+
+    Args:
+        None
+
+    Returns:
+        str: Codec name.
+    """
+    return "oem" if os.name == "nt" else "utf-8"
+
+
+def _check_script_path(path: str, forbidden: frozenset[str], label: str) -> None:
+    """
+    Function: _check_script_path
+    Description: Ensures a path that is embedded into an updater script contains no
+        characters that could break out of the quoting.
+
+    Args:
+        path (str): Path to embed.
+        forbidden (frozenset[str]): Characters that are not allowed.
+        label (str): Name of the path used in the error message.
+
+    Returns:
+        None
+
+    Raises:
+        ValueError: If the path contains a forbidden character.
+    """
+    if any(c in forbidden for c in path):
+        raise ValueError(f"The {label} path contains characters that are not allowed.")
+
 
 class UpdaterSignals(QObject):
     """Defines signals for communicating from the worker thread to the GUI."""
@@ -160,12 +235,31 @@ class Updater:
         self.signals.progress.emit(100)
 
     def _run_updater_script(self, source_path):
+        """
+        Function: Updater._run_updater_script
+        Description: Writes the platform updater script (UTF-8 on Linux, the OEM code
+            page on Windows for cmd.exe) and launches it detached, without a shell.
+            Paths that could break the quoting are rejected first.
+
+        Args:
+            source_path (str): Directory with the extracted update.
+
+        Returns:
+            None
+
+        Raises:
+            ValueError: If a path contains characters unsafe for the script or not
+                encodable in the Windows OEM code page.
+        """
         app_path = os.path.dirname(sys.executable) if is_packaged() else os.path.dirname(os.path.abspath(__file__))
         app_executable = os.path.basename(sys.executable)
         pid = os.getpid()
 
         if platform.system() == "Windows":
             script_path = os.path.join(self.temp_dir, 'updater.bat')
+            for label, value in (("source", source_path), ("application", app_path),
+                                 ("temp", self.temp_dir), ("script", script_path)):
+                _check_script_path(str(value), _BAT_FORBIDDEN_CHARS, label)
             # Ensure all paths are double-quoted to handle spaces correctly.
             quoted_source_path = f'"{source_path}"'
             quoted_app_path = f'"{app_path}"'
@@ -182,13 +276,39 @@ echo.
 echo Update successful! Cleaning up and exiting...
 start /b "" cmd /c "timeout /t 1 /nobreak > nul && rmdir /s /q {quoted_temp_dir}" & exit
 """
-            with open(script_path, 'w') as f:
-                f.write(script_content)
-            subprocess.Popen(f'start "" "{script_path}"', creationflags=subprocess.DETACHED_PROCESS, shell=True)
+            # cmd.exe reads batch files in the OEM code page (e.g. cp850), not UTF-8.
+            try:
+                data = script_content.replace("\n", "\r\n").encode(_bat_encoding(), errors="strict")
+            except UnicodeEncodeError as exc:
+                _LOG.error("Updater script aborted: a path is not representable in the OEM code page")
+                raise ValueError(
+                    "A path contains characters that the Windows console code page cannot represent."
+                ) from exc
+            Path(script_path).write_bytes(data)
+            # No shell and no "start". cmd.exe is started by absolute path with /d (no
+            # AutoRun). The command line is one string with doubled quotes, because
+            # "cmd /c" strips the outer quotes otherwise and paths with spaces plus
+            # ( ) or @ would break; '"' is excluded from all paths beforehand.
+            # CREATE_NEW_CONSOLE gives the script its own visible window.
+            cmd_exe = ntpath.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "cmd.exe")
+            subprocess.Popen(
+                f'"{cmd_exe}" /d /c ""{script_path}""',
+                creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+            )
             time.sleep(1)
 
         else: # Linux
             script_path = os.path.join(self.temp_dir, 'updater.sh')
+            for label, value in (("source", source_path), ("application", app_path),
+                                 ("temp", self.temp_dir), ("executable", app_executable)):
+                _check_script_path(str(value), _SH_FORBIDDEN_CHARS, label)
+            target_exe = os.path.join(app_path, app_executable)
+            q_source = shlex.quote(str(source_path))
+            q_source_exe = shlex.quote(os.path.join(str(source_path), app_executable))
+            q_source_glob = shlex.quote(str(source_path) + "/") + "*"
+            q_app = shlex.quote(str(app_path) + "/")
+            q_target = shlex.quote(target_exe)
+            q_temp = shlex.quote(str(self.temp_dir))
             script_content = f"""#!/bin/bash
 echo "Waiting for {APP_NAME} (PID: {pid}) to close..."
 while kill -0 {pid} 2>/dev/null; do
@@ -196,68 +316,57 @@ while kill -0 {pid} 2>/dev/null; do
 done
 
 echo "Updating files..."
-if [ $(ls -1 "{source_path}" | wc -l) -eq 1 ]; then
+if [ $(ls -1 {q_source} | wc -l) -eq 1 ]; then
     echo "Single-file update detected. Replacing binary..."
-    mv -f "{source_path}/{app_executable}" "{os.path.join(app_path, app_executable)}"
+    mv -f {q_source_exe} {q_target}
 else
     echo "Directory update detected. Copying files..."
-    cp -rf "{source_path}/"* "{app_path}/"
+    cp -rf {q_source_glob} {q_app}
 fi
 
 echo "Relaunching {APP_NAME}..."
-chmod +x "{os.path.join(app_path, app_executable)}"
-"{os.path.join(app_path, app_executable)}" &
+chmod +x {q_target}
+{q_target} &
 
 echo "Cleaning up temporary files..."
-rm -rf "{self.temp_dir}"
+rm -rf {q_temp}
 """
-            with open(script_path, 'w') as f:
+            with open(script_path, 'w', encoding='utf-8', newline='\n') as f:
                 f.write(script_content)
-            os.chmod(script_path, 0o755)
+            os.chmod(script_path, 0o700)
             subprocess.Popen([script_path], start_new_session=True)
 
     def _extract_archive(self, archive_path, dest_path, progress_signal=None, clean_destination=True, finished_signal=None):
         """
-        Extracts an archive to a destination path and handles nested folders.
-        (Copied from Util to avoid circular import)
+        Function: Updater._extract_archive
+        Description: Safely extracts a downloaded .zip update package. Entry count,
+            total unpacked size and compression ratio are limited before extraction;
+            zipfile itself neutralizes traversal in member names.
+
+        Args:
+            archive_path (str): Path of the .zip archive.
+            dest_path (str): Destination directory.
+            progress_signal (Any): Optional signal with an emit(str) method.
+            clean_destination (bool): Remove an existing destination first.
+            finished_signal (Any): Unused, kept for compatibility.
+
+        Returns:
+            None
+
+        Raises:
+            NotImplementedError: If the archive is not a .zip file.
+            ValueError: If the archive exceeds the extraction limits.
         """
-        from ..legacy.util import find_assets_dir # Local import
-        print(f"Starting extraction of '{os.path.basename(archive_path)}' to '{dest_path}'")
-        
-        if clean_destination:
-            if os.path.isdir(dest_path):
-                print(f"Destination '{dest_path}' exists. Removing for clean extraction.")
-                shutil.rmtree(dest_path)
-        os.makedirs(dest_path, exist_ok=True)
-
         archive_format = os.path.splitext(archive_path)[1].lower()
-        print(f"Detected archive format: {archive_format}")
+        if archive_format != '.zip':
+            raise NotImplementedError(f"Unsupported archive format: {archive_format}.")
 
-        if progress_signal: progress_signal.emit("Extracting...")
-
-        if archive_format == '.zip':
-            import zipfile
-            print("Using zipfile to extract.")
-            with zipfile.ZipFile(archive_path, 'r') as z_ref:
-                z_ref.extractall(dest_path)
-        elif archive_format == '.7z' and Util.PY7ZR_SUPPORT:
-            import py7zr
-            print("Using py7zr to extract.")
-            with py7zr.SevenZipFile(archive_path, 'r') as z_ref:
-                z_ref.extractall(path=dest_path)
-        elif archive_format == '.rar' and Util.UNRAR_SUPPORT:
-            import rarfile
-            print("Using unrar to extract.")
-            assets_dir = find_assets_dir()
-            unrar_tool_name = "UnRAR.exe" if platform.system() == "Windows" else "unrar"
-            bundled_tool_path = os.path.join(assets_dir, unrar_tool_name)
-
-            if os.path.exists(bundled_tool_path):
-                rarfile.UNRAR_TOOL = bundled_tool_path
-            else:
-                rarfile.UNRAR_TOOL = "unrar"
-
-            with rarfile.RarFile(archive_path) as rf:
-                rf.extractall(path=dest_path)
-        else:
-            raise NotImplementedError(f"Unsupported archive format: {archive_format}. Please install the required library if available.")
+        with zipfile.ZipFile(archive_path, 'r') as z_ref:
+            _check_zip_limits(z_ref.infolist())
+            if clean_destination and os.path.isdir(dest_path):
+                shutil.rmtree(dest_path)
+            os.makedirs(dest_path, exist_ok=True)
+            if progress_signal:
+                progress_signal.emit("Extracting...")
+            _LOG.info("Extracting update package to %s", dest_path)
+            z_ref.extractall(dest_path)

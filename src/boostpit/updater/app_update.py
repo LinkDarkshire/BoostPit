@@ -175,12 +175,20 @@ def is_allowed_download_url(url: str) -> bool:
     return _is_allowed_url(url, DOWNLOAD_HOSTS)
 
 
+_WINDOWS_DEVICE_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(0, 10)}
+    | {f"LPT{i}" for i in range(0, 10)}
+)
+
+
 def safe_asset_name(name: object) -> str | None:
     """
     Function: safe_asset_name
     Description: Reduces a release asset name to a harmless file name. Directory parts
         (both separators) are dropped and the rest must match a strict whitelist and
         end in .zip, so no traversal, absolute path or drive prefix can survive.
+        Reserved Windows device names (CON, NUL, COM1, ... also with extension) are rejected.
 
     Args:
         name (object): Asset name from the release data (untrusted).
@@ -194,6 +202,9 @@ def safe_asset_name(name: object) -> str | None:
     base = PureWindowsPath(name).name
     if not _ASSET_NAME_RE.fullmatch(base) or ".." in base or not base.lower().endswith(".zip"):
         _LOG.warning("Update asset: unacceptable asset name rejected")
+        return None
+    if base.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_DEVICE_NAMES:
+        _LOG.warning("Update asset: reserved Windows device name rejected")
         return None
     return base
 
