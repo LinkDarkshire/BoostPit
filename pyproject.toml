@@ -3,7 +3,7 @@ requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "crosspatch"
+name = "boostpit"
 dynamic = ["version"]
 description = "Mod manager for Sonic Racing CrossWorlds (Linux and Windows)"
 readme = "README.md"
@@ -30,21 +30,21 @@ dev = [
 ]
 
 [project.gui-scripts]
-crosspatch = "crosspatch.app:main"
+boostpit = "boostpit.app:main"
 
 [tool.setuptools.dynamic]
-version = {attr = "crosspatch.__version__"}
+version = {attr = "boostpit.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["crosspatch*"]
+include = ["boostpit*"]
 
 [tool.setuptools.package-data]
-crosspatch = ["assets/**/*", "i18n/*", "qml/**/*"]
+boostpit = ["assets/**/*", "i18n/*", "qml/**/*"]
 
 [tool.setuptools.exclude-package-data]
 # The component gallery is a development aid and is not shipped.
-crosspatch = ["qml/dev/*"]
+boostpit = ["qml/dev/*"]
 
 [tool.ruff]
 line-length = 100
@@ -55,11 +55,11 @@ extend-exclude = [".venv-check", "docs", "tools", "kanban", "build", "dist"]
 [tool.ruff.format]
 # Code migrated 1:1 from v1.1.5 (T-001) is not reformatted; the list shrinks as tasks touch files.
 exclude = [
-  "src/crosspatch/legacy/*",
-  "src/crosspatch/ui/main_window.py",
-  "src/crosspatch/ui/dialogs/*",
-  "src/crosspatch/updater/windows_updater.py",
-  "src/crosspatch/core/profiles.py",
+  "src/boostpit/legacy/*",
+  "src/boostpit/ui/main_window.py",
+  "src/boostpit/ui/dialogs/*",
+  "src/boostpit/updater/windows_updater.py",
+  "src/boostpit/core/profiles.py",
 ]
 
 [tool.ruff.lint]
@@ -74,25 +74,25 @@ convention = "google"
 "tests/**" = ["S101", "D"]
 "scripts/**" = ["S603", "S607"]
 # Migrated v1.1.5 code (T-001): fully exempt for now; every task that touches a file removes it here.
-"src/crosspatch/legacy/**" = ["ALL"]
-"src/crosspatch/ui/main_window.py" = ["ALL"]
-"src/crosspatch/ui/dialogs/**" = ["ALL"]
-"src/crosspatch/updater/windows_updater.py" = ["ALL"]
-"src/crosspatch/core/profiles.py" = ["ALL"]
+"src/boostpit/legacy/**" = ["ALL"]
+"src/boostpit/ui/main_window.py" = ["ALL"]
+"src/boostpit/ui/dialogs/**" = ["ALL"]
+"src/boostpit/updater/windows_updater.py" = ["ALL"]
+"src/boostpit/core/profiles.py" = ["ALL"]
 
 [tool.mypy]
 python_version = "3.11"
 strict = true
 mypy_path = "src"
-packages = ["crosspatch"]
+packages = ["boostpit"]
 
 [[tool.mypy.overrides]]
 module = [
-  "crosspatch.legacy.*",
-  "crosspatch.ui.main_window",
-  "crosspatch.ui.dialogs.*",
-  "crosspatch.updater.windows_updater",
-  "crosspatch.core.profiles",
+  "boostpit.legacy.*",
+  "boostpit.ui.main_window",
+  "boostpit.ui.dialogs.*",
+  "boostpit.updater.windows_updater",
+  "boostpit.core.profiles",
   "py7zr.*",
   "rarfile.*",
   "keyring.*",
@@ -103,7 +103,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q --strict-markers --cov=crosspatch --cov-report=term-missing --cov-fail-under=80"
+addopts = "-q --strict-markers --cov=boostpit --cov-report=term-missing --cov-fail-under=80"
 qt_api = "pyside6"
 markers = [
   "live: talks to the real GameBanana API (deselected by default)",
@@ -112,12 +112,12 @@ markers = [
 
 [tool.coverage.run]
 omit = [
-  "src/crosspatch/legacy/*",
-  "src/crosspatch/ui/main_window.py",
-  "src/crosspatch/ui/dialogs/*",
-  "src/crosspatch/ui/qml_app.py",
-  "src/crosspatch/updater/windows_updater.py",
-  "src/crosspatch/core/profiles.py",
-  "src/crosspatch/__main__.py",
-  "src/crosspatch/app.py",
+  "src/boostpit/legacy/*",
+  "src/boostpit/ui/main_window.py",
+  "src/boostpit/ui/dialogs/*",
+  "src/boostpit/ui/qml_app.py",
+  "src/boostpit/updater/windows_updater.py",
+  "src/boostpit/core/profiles.py",
+  "src/boostpit/__main__.py",
+  "src/boostpit/app.py",
 ]

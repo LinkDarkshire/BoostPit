@@ -21,7 +21,7 @@ from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageWriter, QPainte
 from PySide6.QtSvg import QSvgRenderer  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-ASSETS = ROOT / "src" / "crosspatch" / "assets"
+ASSETS = ROOT / "src" / "boostpit" / "assets"
 LOGO_DIR = ASSETS / "logo"
 MARK_SVG = LOGO_DIR / "boostpit-mark.svg"
 MARK_SMALL_SVG = LOGO_DIR / "boostpit-mark-small.svg"
