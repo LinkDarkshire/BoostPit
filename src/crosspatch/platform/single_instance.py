@@ -5,6 +5,7 @@ from __future__ import annotations
 import getpass
 import logging
 import os
+import stat
 import sys
 from pathlib import Path
 
@@ -24,7 +25,8 @@ def default_server_name() -> str:
     Function: default_server_name
     Description: Builds the per-user socket name. On Linux this is an absolute
         path below $XDG_RUNTIME_DIR; otherwise (Windows, or no runtime dir) a
-        plain QLocalServer name that is unique per user.
+        plain QLocalServer name that is unique per user. The cache fallback directory must be
+        a real directory (no symlink) owned by the current user, otherwise a plain name is used.
 
     Args:
         None
@@ -43,7 +45,16 @@ def default_server_name() -> str:
     private_dir = Path(cache_home) / "boostpit"
     try:
         private_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        private_dir.chmod(0o700)
+        flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(private_dir, flags)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+                logger.warning("Refusing socket directory %s: not owned by the user", private_dir)
+                return f"boostpit-{user}"
+            os.fchmod(fd, 0o700)
+        finally:
+            os.close(fd)
     except OSError:
         logger.warning("Cannot create private socket directory %s", private_dir)
         return f"boostpit-{user}"

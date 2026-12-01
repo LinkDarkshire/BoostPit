@@ -1,4 +1,8 @@
-"""Registration of the crosspatch: URL scheme (Linux .desktop/xdg-mime, Windows registry)."""
+"""Registration of the crosspatch: URL scheme (Linux .desktop/xdg-mime, Windows registry).
+
+A foreign program that already handles the scheme is never displaced silently; it is only
+replaced when the caller passes claim_default=True (architecture section 15.6, R-19).
+"""
 
 from __future__ import annotations
 
@@ -6,6 +10,7 @@ import configparser
 import contextlib
 import importlib
 import io
+import itertools
 import logging
 import os
 import secrets
@@ -18,19 +23,30 @@ from enum import StrEnum
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from crosspatch.constants import (
+    APP_ID,
+    APP_NAME,
+    APP_SUBTITLE,
+    ONECLICK_SCHEME,
+    URL_PROTOCOL_DESCRIPTION,
+)
 from crosspatch.paths import AppPaths
 from crosspatch.platform.procenv import clean_subprocess_env
 
 logger = logging.getLogger(__name__)
 
-DESKTOP_FILE_NAME = "crosspatch-url-handler.desktop"
-SCHEME = "crosspatch"
+DESKTOP_FILE_NAME = f"{APP_ID}.desktop"
+LEGACY_DESKTOP_FILE_NAME = "crosspatch-url-handler.desktop"
+LEGACY_DESKTOP_COMMENT = "Comment=Sonic Racing CrossWorlds mod manager (1-Click handler)"
+STARTUP_WM_CLASS = APP_NAME  # measured under X11: WM_CLASS class part == Qt applicationName
+SCHEME = ONECLICK_SCHEME
 MIME_TYPE = f"x-scheme-handler/{SCHEME}"
 ENV_DISABLE = "BOOSTPIT_NO_URL_HANDLER"
 _XDG_TIMEOUT = 5
 _ICON_SOURCE = Path(__file__).resolve().parent.parent / "assets" / "logo" / "boostpit-mark.svg"
 _MAX_TEXT_BYTES = 1024 * 1024
 _MAX_ICON_BYTES = 64 * 1024
+_MAX_DASHES = 10
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _WIN_KEY_PATH = r"Software\Classes\crosspatch"
 
@@ -45,12 +61,14 @@ class RegistrationStatus(StrEnum):
         UNCHANGED: Registration was already up to date.
         SKIPPED: Registration was disabled or unsupported.
         FAILED: Registration failed; details are logged.
+        FOREIGN: Another program is the default handler; nothing was changed.
     """
 
     REGISTERED = "registered"
     UNCHANGED = "unchanged"
     SKIPPED = "skipped"
     FAILED = "failed"
+    FOREIGN = "foreign"
 
 
 def _system(system: str | None) -> str:
@@ -155,14 +173,14 @@ def desktop_exec_quote(arg: str) -> str:
     return f'"{out}"'
 
 
-def build_desktop_entry(argv: Sequence[str], icon_name: str = "crosspatch") -> str:
+def build_desktop_entry(argv: Sequence[str], icon_name: str = APP_ID) -> str:
     """
     Function: build_desktop_entry
     Description: Builds the content of the URL handler .desktop file.
 
     Args:
         argv (Sequence[str]): Launch command line.
-        icon_name (str): Icon theme name. Defaults to "crosspatch".
+        icon_name (str): Icon theme name. Defaults to the application id.
 
     Returns:
         str: File content ending with a newline.
@@ -171,14 +189,16 @@ def build_desktop_entry(argv: Sequence[str], icon_name: str = "crosspatch") -> s
     return (
         "[Desktop Entry]\n"
         "Type=Application\n"
-        "Name=CrossPatch\n"
-        "Comment=Sonic Racing CrossWorlds mod manager (1-Click handler)\n"
+        f"Name={APP_NAME}\n"
+        f"GenericName={APP_SUBTITLE}\n"
+        f"Comment={APP_SUBTITLE}\n"
         f"Exec={exec_line}\n"
         f"Icon={icon_name}\n"
         "Terminal=false\n"
-        "NoDisplay=true\n"
+        f"StartupWMClass={STARTUP_WM_CLASS}\n"
         f"MimeType={MIME_TYPE};\n"
         "Categories=Game;Utility;\n"
+        f"X-{APP_NAME}-Managed=true\n"
     )
 
 
@@ -523,17 +543,214 @@ def _remove_legacy_icon(data_home: Path) -> bool:
     return False
 
 
-def _register_linux() -> RegistrationStatus:
+def _remove_legacy_desktop(data_home: Path) -> bool:
     """
-    Function: _register_linux
-    Description: Registers the handler via .desktop file, icon and xdg-mime
-        (or mimeapps.list as fallback).
+    Function: _remove_legacy_desktop
+    Description: Removes the .desktop file written by the fork, but only when it is a
+        regular file of at most 64 KiB (symlinks are never followed) that contains both
+        the scheme MimeType line and the legacy Comment line. Anything else is left alone.
+
+    Args:
+        data_home (Path): XDG data home directory.
+
+    Returns:
+        bool: True when the file was removed.
+    """
+    legacy = data_home / "applications" / LEGACY_DESKTOP_FILE_NAME
+    try:
+        info = legacy.lstat()
+    except OSError:
+        return False
+    try:
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_ICON_BYTES:
+            return False
+        data = _read_limited(legacy, _MAX_ICON_BYTES, follow=False)
+        if data is None:
+            return False
+        lines = {line.strip() for line in data.decode("utf-8", errors="replace").splitlines()}
+        if f"MimeType={MIME_TYPE};" not in lines or LEGACY_DESKTOP_COMMENT not in lines:
+            logger.debug("Leaving legacy desktop file in place (not written by the fork)")
+            return False
+        legacy.unlink()
+        return True
+    except OSError as exc:
+        logger.warning("Could not remove legacy desktop file: %s", exc)
+    return False
+
+
+def _remove_legacy_svg(data_home: Path, source: bytes) -> bool:
+    """
+    Function: _remove_legacy_svg
+    Description: Removes the old scalable crosspatch.svg icon, but only when it is a regular
+        file of at most 64 KiB that is byte-identical with the current mark.
+
+    Args:
+        data_home (Path): XDG data home directory.
+        source (bytes): Content of the current icon.
+
+    Returns:
+        bool: True when the file was removed.
+    """
+    legacy = data_home / "icons" / "hicolor" / "scalable" / "apps" / "crosspatch.svg"
+    if not _icon_matches(legacy, source):
+        return False
+    try:
+        legacy.unlink()
+    except OSError as exc:
+        logger.warning("Could not remove legacy icon: %s", exc)
+        return False
+    return True
+
+
+def _applications_dirs() -> list[Path]:
+    """
+    Function: _applications_dirs
+    Description: Lists all applications/ directories of XDG_DATA_HOME and XDG_DATA_DIRS.
 
     Args:
         None
 
     Returns:
-        RegistrationStatus: REGISTERED, UNCHANGED or FAILED.
+        list[Path]: Absolute directories in lookup order.
+    """
+    raw = os.environ.get("XDG_DATA_DIRS", "") or "/usr/local/share:/usr/share"
+    bases = [_xdg_home("XDG_DATA_HOME", ".local/share")]
+    bases.extend(Path(p) for p in raw.split(os.pathsep) if p and Path(p).is_absolute())
+    return [base / "applications" for base in bases]
+
+
+def _desktop_id_exists(desktop_id: str) -> bool:
+    """
+    Function: _desktop_id_exists
+    Description: Checks whether a desktop file ID exists in any applications/ directory.
+        Dashes may stand for sub directories, as defined by the desktop entry specification.
+
+    Args:
+        desktop_id (str): Desktop file ID such as "firefox.desktop".
+
+    Returns:
+        bool: True when a matching file exists.
+    """
+    if not desktop_id or "/" in desktop_id or desktop_id in {".", ".."}:
+        return False
+    dashes = [i for i, ch in enumerate(desktop_id) if ch == "-"]
+    if len(dashes) > _MAX_DASHES:
+        return True  # too ambiguous to check; assume it exists (never displace)
+    candidates: list[str] = []
+    for mask in itertools.product((False, True), repeat=len(dashes)):
+        chars = list(desktop_id)
+        for idx, as_dir in zip(dashes, mask, strict=True):
+            if as_dir:
+                chars[idx] = "/"
+        candidates.append("".join(chars))
+    for directory in _applications_dirs():
+        for candidate in candidates:
+            try:
+                if (directory / candidate).exists():
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def _config_dirs() -> list[Path]:
+    """
+    Function: _config_dirs
+    Description: Lists the absolute directories of XDG_CONFIG_DIRS (default /etc/xdg).
+
+    Args:
+        None
+
+    Returns:
+        list[Path]: System wide configuration directories in priority order.
+    """
+    raw = os.environ.get("XDG_CONFIG_DIRS", "") or "/etc/xdg"
+    return [Path(p) for p in raw.split(os.pathsep) if p and Path(p).is_absolute()]
+
+
+def _mimeapps_files() -> list[Path]:
+    """
+    Function: _mimeapps_files
+    Description: Lists all mimeapps.list files in specification order: $XDG_CONFIG_HOME,
+        $XDG_CONFIG_DIRS, $XDG_DATA_HOME/applications, $XDG_DATA_DIRS/applications.
+
+    Args:
+        None
+
+    Returns:
+        list[Path]: Candidate files, highest priority first.
+    """
+    files = [_xdg_home("XDG_CONFIG_HOME", ".config") / "mimeapps.list"]
+    files.extend(d / "mimeapps.list" for d in _config_dirs())
+    files.extend(d / "mimeapps.list" for d in _applications_dirs())
+    return files
+
+
+def _mimeapps_lookup() -> str | None:
+    """
+    Function: _mimeapps_lookup
+    Description: Finds the scheme default across all mimeapps.list files. The first file
+        with an entry wins; of a list value the first existing desktop ID is preferred.
+
+    Args:
+        None
+
+    Returns:
+        str | None: Desktop file ID or None when no file configures the scheme.
+    """
+    for path in _mimeapps_files():
+        value = _mimeapps_default(path)
+        if value is None:
+            continue
+        ids = [v.strip() for v in value.split(";") if v.strip()]
+        if not ids:
+            continue
+        for desktop_id in ids:
+            if _desktop_id_exists(desktop_id):
+                return desktop_id
+        return ids[0]
+    return None
+
+
+def current_handler(system: str | None = None) -> str | None:
+    """
+    Function: current_handler
+    Description: Returns the current default handler of the crosspatch: scheme.
+
+    Args:
+        system (str | None): Platform override ("linux" or "windows").
+
+    Returns:
+        str | None: Linux: desktop file ID of the default; Windows: program path from
+            the shell open command; None when none is set or it cannot be determined.
+    """
+    try:
+        name = _system(system)
+        if name == "windows":
+            return _windows_handler()
+        if name.startswith("linux"):
+            xdg_mime = shutil.which("xdg-mime", path=clean_subprocess_env().get("PATH"))
+            value = _query_default(xdg_mime) if xdg_mime else None
+            if not value:
+                value = _mimeapps_lookup()
+            return (value or "").strip() or None
+    except Exception:
+        logger.debug("current_handler failed", exc_info=True)
+    return None
+
+
+def _register_linux(claim_default: bool) -> RegistrationStatus:
+    """
+    Function: _register_linux
+    Description: Registers the handler via .desktop file, icon and xdg-mime
+        (or mimeapps.list as fallback). Replaces the fork's files, and leaves a foreign
+        default handler untouched unless claim_default is set.
+
+    Args:
+        claim_default (bool): Take over the default even from a foreign handler.
+
+    Returns:
+        RegistrationStatus: REGISTERED, UNCHANGED, FOREIGN or FAILED.
     """
     data_home = _xdg_home("XDG_DATA_HOME", ".local/share")
     config_home = _xdg_home("XDG_CONFIG_HOME", ".config")
@@ -549,28 +766,27 @@ def _register_linux() -> RegistrationStatus:
     if _read_text(desktop) != expected:
         _atomic_write(desktop, expected)
         changed = True
+    if _remove_legacy_desktop(data_home):
+        changed = True
 
-    icon = data_home / "icons" / "hicolor" / "scalable" / "apps" / "crosspatch.svg"
+    icon = data_home / "icons" / "hicolor" / "scalable" / "apps" / f"{APP_ID}.svg"
     try:
         if _ICON_SOURCE.is_file():
             source = _ICON_SOURCE.read_bytes()
             if not _icon_matches(icon, source):
                 _atomic_write(icon, source)
                 changed = True
+            if _remove_legacy_svg(data_home, source):
+                changed = True
     except OSError as exc:
         logger.warning("Could not install icon: %s", exc)
     if _remove_legacy_icon(data_home):
         changed = True
 
-    xdg_mime = shutil.which("xdg-mime", path=clean_subprocess_env().get("PATH"))
-    mimeapps = config_home / "mimeapps.list"
-    if xdg_mime and _query_default(xdg_mime) == DESKTOP_FILE_NAME:
-        pass
-    elif xdg_mime and _set_default_xdg(xdg_mime):
-        changed = True
-    elif _mimeapps_default(mimeapps) != DESKTOP_FILE_NAME:
-        if not _update_mimeapps(mimeapps):
-            return RegistrationStatus.FAILED
+    status = _ensure_default_linux(claim_default, config_home)
+    if status is RegistrationStatus.FAILED:
+        return status
+    if status is RegistrationStatus.REGISTERED:
         changed = True
 
     if changed:
@@ -584,41 +800,200 @@ def _register_linux() -> RegistrationStatus:
                     timeout=_XDG_TIMEOUT,
                     check=False,
                 )
+    if status is RegistrationStatus.FOREIGN:
+        return status
     return RegistrationStatus.REGISTERED if changed else RegistrationStatus.UNCHANGED
 
 
-def _register_windows() -> RegistrationStatus:
+def _ensure_default_linux(claim_default: bool, config_home: Path) -> RegistrationStatus:
     """
-    Function: _register_windows
-    Description: Writes the HKCU registry entries for the crosspatch: scheme,
-        identical to v1.1.5.
+    Function: _ensure_default_linux
+    Description: Makes this application the default handler of the scheme unless a foreign,
+        existing handler is set and claim_default is False (R-19).
+
+    Args:
+        claim_default (bool): Take over the default even from a foreign handler.
+        config_home (Path): XDG config home directory (location of mimeapps.list).
+
+    Returns:
+        RegistrationStatus: UNCHANGED (already ours), REGISTERED (default written),
+            FOREIGN (left untouched) or FAILED.
+    """
+    current = current_handler("linux")
+    if current == DESKTOP_FILE_NAME:
+        return RegistrationStatus.UNCHANGED
+    # The fork's ID counts as ours only through the removal of its own file: a legacy file
+    # that is still present (foreign content) makes the ID exist and therefore foreign.
+    ours_to_replace = current is None or not _desktop_id_exists(current)
+    if not (claim_default or ours_to_replace):
+        logger.info("Another application handles %s links (%s); not changing it", SCHEME, current)
+        return RegistrationStatus.FOREIGN
+    xdg_mime = shutil.which("xdg-mime", path=clean_subprocess_env().get("PATH"))
+    if xdg_mime and _set_default_xdg(xdg_mime):
+        return RegistrationStatus.REGISTERED
+    mimeapps = config_home / "mimeapps.list"
+    if _mimeapps_default(mimeapps) != DESKTOP_FILE_NAME and not _update_mimeapps(mimeapps):
+        return RegistrationStatus.FAILED
+    return RegistrationStatus.REGISTERED
+
+
+def _windows_program(command: str) -> str | None:
+    """
+    Function: _windows_program
+    Description: Extracts the program path (first token) from a registry shell command.
+
+    Args:
+        command (str): Value of the shell open command.
+
+    Returns:
+        str | None: Program path, or None for an empty command.
+    """
+    text = command.strip()
+    if not text:
+        return None
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        token = text[1:end] if end > 0 else text[1:]
+    else:
+        token = text.split(None, 1)[0]
+    return token or None
+
+
+def _read_windows_command(winreg: Any, hive: Any) -> str | None:
+    """
+    Function: _read_windows_command
+    Description: Reads the crosspatch: shell open command of a registry hive. REG_EXPAND_SZ
+        values are expanded.
+
+    Args:
+        winreg (Any): The winreg module (or a stand-in).
+        hive (Any): Root key such as HKEY_CURRENT_USER.
+
+    Returns:
+        str | None: Command string, or None when the key or value does not exist.
+
+    Raises:
+        OSError: If the value cannot be read or has an unexpected type.
+    """
+    try:
+        with winreg.OpenKey(hive, _WIN_KEY_PATH + r"\shell\open\command") as key:
+            value, kind = winreg.QueryValueEx(key, "")
+    except FileNotFoundError:
+        return None
+    if not isinstance(value, str):
+        raise OSError("unexpected registry value type")
+    if kind == winreg.REG_EXPAND_SZ:
+        value = winreg.ExpandEnvironmentStrings(value)
+    return str(value)
+
+
+def _windows_command_is_free(command: str, own_command: str) -> bool:
+    """
+    Function: _windows_command_is_free
+    Description: Decides whether an existing command may be replaced without asking (R-19):
+        only the own command, an empty command, or a quoted absolute path of a program that
+        no longer exists. Everything else (unquoted, relative, unexpanded variables,
+        existing program) counts as foreign.
+
+    Args:
+        command (str): Existing shell open command.
+        own_command (str): Command this application would write.
+
+    Returns:
+        bool: True when it is safe to overwrite.
+    """
+    text = command.strip()
+    if not text or os.path.normcase(text) == os.path.normcase(own_command):
+        return True
+    if not text.startswith('"'):
+        return False
+    program = _windows_program(text)
+    if program is None or "%" in program:
+        return False
+    if not (Path(program).is_absolute() or PureWindowsPath(program).is_absolute()):
+        return False
+    try:
+        return not os.path.exists(program)  # noqa: PTH110
+    except OSError:
+        return False
+
+
+def _windows_handler() -> str | None:
+    """
+    Function: _windows_handler
+    Description: Reads the program that currently opens crosspatch: links (HKCU first,
+        then HKLM).
 
     Args:
         None
 
     Returns:
-        RegistrationStatus: REGISTERED on success.
+        str | None: Program path or None when nothing is set or it cannot be read.
+    """
+    winreg: Any = importlib.import_module("winreg")
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            command = _read_windows_command(winreg, hive)
+        except OSError:
+            return None
+        if command is not None:
+            return _windows_program(command)
+    return None
+
+
+def _register_windows(claim_default: bool) -> RegistrationStatus:
+    """
+    Function: _register_windows
+    Description: Writes the HKCU registry entries for the crosspatch: scheme, unless an
+        existing foreign program handles it (HKLM is only consulted when HKCU has no entry,
+        because HKCU shadows HKLM), or the existing
+        value cannot be judged, and claim_default is False (R-19).
+
+    Args:
+        claim_default (bool): Take over the scheme even from a foreign program.
+
+    Returns:
+        RegistrationStatus: REGISTERED on success or FOREIGN when left untouched.
     """
     winreg: Any = importlib.import_module("winreg")
 
-    command = build_windows_command(current_launch_argv())
+    argv = current_launch_argv()
+    command = build_windows_command(argv)
+    if not claim_default:
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            try:
+                existing = _read_windows_command(winreg, hive)
+            except OSError as exc:
+                logger.info("Cannot read the %s handler (%s); not changing it", SCHEME, exc)
+                return RegistrationStatus.FOREIGN
+            if existing is None:
+                continue  # key missing: the next (system wide) hive is the effective handler
+            if not _windows_command_is_free(existing, command):
+                logger.info("Another program handles %s links; not changing it", SCHEME)
+                return RegistrationStatus.FOREIGN
+            break  # HKCU shadows HKLM, so a free HKCU entry decides
+
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, _WIN_KEY_PATH) as key:
-        winreg.SetValue(key, None, winreg.REG_SZ, "URL:CrossPatch Protocol")
+        winreg.SetValue(key, None, winreg.REG_SZ, URL_PROTOCOL_DESCRIPTION)
         winreg.SetValueEx(key, "URL Protocol", 0, winreg.REG_SZ, "")
         with winreg.CreateKey(key, r"shell\open\command") as command_key:
             winreg.SetValue(command_key, None, winreg.REG_SZ, command)
     return RegistrationStatus.REGISTERED
 
 
-def register_url_handler(paths: AppPaths, *, system: str | None = None) -> RegistrationStatus:
+def register_url_handler(
+    paths: AppPaths, *, system: str | None = None, claim_default: bool = False
+) -> RegistrationStatus:
     """
     Function: register_url_handler
-    Description: Registers the crosspatch: scheme for the current platform.
-        Never raises; failures are logged and reported as FAILED.
+    Description: Registers the crosspatch: scheme for the current platform. A foreign
+        existing default handler is kept unless claim_default is set. Never raises;
+        failures are logged and reported as FAILED.
 
     Args:
         paths (AppPaths): Application directories (reserved for logging context).
         system (str | None): Platform override ("linux" or "windows").
+        claim_default (bool): Replace a foreign default handler. Defaults to False.
 
     Returns:
         RegistrationStatus: Result of the registration.
@@ -628,9 +1003,9 @@ def register_url_handler(paths: AppPaths, *, system: str | None = None) -> Regis
             return RegistrationStatus.SKIPPED
         name = _system(system)
         if name == "windows":
-            return _register_windows()
+            return _register_windows(claim_default)
         if name.startswith("linux"):
-            return _register_linux()
+            return _register_linux(claim_default)
         return RegistrationStatus.SKIPPED
     except Exception:
         logger.exception("URL handler registration failed (config dir: %s)", paths.config_dir)
@@ -653,10 +1028,8 @@ def is_registered_handler(system: str | None = None) -> bool:
         if name == "windows":
             winreg: Any = importlib.import_module("winreg")
 
-            sub = _WIN_KEY_PATH + r"\shell\open\command"
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, sub) as key:
-                value = winreg.QueryValue(key, None)
-            return bool(value == build_windows_command(current_launch_argv()))
+            value = _read_windows_command(winreg, winreg.HKEY_CURRENT_USER)
+            return value == build_windows_command(current_launch_argv())
         if name.startswith("linux"):
             desktop = (
                 _xdg_home("XDG_DATA_HOME", ".local/share") / "applications" / DESKTOP_FILE_NAME
