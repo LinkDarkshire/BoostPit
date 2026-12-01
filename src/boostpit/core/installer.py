@@ -1,6 +1,6 @@
 """Atomic mod installation through a staging folder (docs/ARCHITEKTUR.md section 5.8, ADR-016).
 
-Archives are extracted into ``<mods>/.crosspatch-staging/<uuid>/content``, the
+Archives are extracted into ``<mods>/.boostpit-staging/<uuid>/content``, the
 info.json is written there and the result is moved into place with
 ``os.replace``. Every error removes the staging folder again. All deletions are
 confined to the staging folder (checked with ``resolve()`` and ``is_relative_to``).
@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import os
 import re
 import shutil
+import stat
 import threading
 import uuid
 from collections.abc import Callable, Collection
@@ -36,7 +38,8 @@ from boostpit.gamebanana.models import BROWSABLE_TYPES, GBFile, GBItemDetail
 
 logger = logging.getLogger(__name__)
 
-STAGING_DIR_NAME: Final = ".crosspatch-staging"
+STAGING_DIR_NAME: Final = ".boostpit-staging"
+LEGACY_STAGING_DIR_NAMES: Final = (".crosspatch-staging",)
 MAX_FOLDER_NAME = 80
 
 _INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
@@ -181,10 +184,37 @@ def _safe_rmtree(path: Path, base: Path) -> None:
     shutil.rmtree(resolved, ignore_errors=True)
 
 
+def _is_real_dir_in(mods: Path, path: Path) -> bool:
+    """
+    Function: _is_real_dir_in
+    Description: Tells whether path is a real directory located directly in mods. Symlinks,
+        Windows junctions and other reparse points are rejected, and the resolved path
+        must equal the expected location (checked right before use to narrow races).
+
+    Args:
+        mods (Path): Resolved mods folder.
+        path (Path): Candidate directory, expected to be ``mods / <name>``.
+
+    Returns:
+        bool: True only for a plain directory that resolves to ``mods / path.name``.
+    """
+    try:
+        st = path.lstat()
+        if not stat.S_ISDIR(st.st_mode):
+            return False
+        if getattr(st, "st_file_attributes", 0) & getattr(
+            stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400
+        ):
+            return False
+        return path.resolve(strict=True) == mods / path.name
+    except (OSError, RuntimeError):
+        return False
+
+
 def _staging_base(mods: Path) -> Path:
     """
     Function: _staging_base
-    Description: Returns the staging directory path and rejects a symlinked one.
+    Description: Returns the staging directory path and rejects a symlink, junction or file.
 
     Args:
         mods (Path): Resolved mods folder.
@@ -196,7 +226,9 @@ def _staging_base(mods: Path) -> Path:
         InstallError: If the staging path is a symlink or a regular file.
     """
     base = mods / STAGING_DIR_NAME
-    if base.is_symlink() or (base.exists() and not base.is_dir()):
+    if base.is_symlink() or (
+        (base.exists() or os.path.lexists(base)) and not _is_real_dir_in(mods, base)
+    ):
         raise InstallError(f"Unexpected staging path {base}")
     return base
 
@@ -617,6 +649,56 @@ def find_installed_by_gb(mods_folder: Path, item_type: str, item_id: int) -> str
     return page_match
 
 
+def _cleanup_staging_dir(base: Path) -> None:
+    """
+    Function: _cleanup_staging_dir
+    Description: Deletes all jobs in a staging folder except those holding a previous
+        mod version (old/), then removes the folder if it is empty.
+
+    Args:
+        base (Path): A real staging directory.
+
+    Returns:
+        None
+    """
+    for child in base.iterdir():
+        if (child / "old").exists() and not child.is_symlink():
+            logger.warning("Keeping staging job %s: it holds a previous mod version", child)
+        elif child.is_dir() or child.is_symlink():
+            _safe_rmtree(child, base)
+        else:
+            child.unlink(missing_ok=True)
+    with contextlib.suppress(OSError):
+        base.rmdir()
+
+
+def _cleanup_legacy_staging(mods: Path) -> None:
+    """
+    Function: _cleanup_legacy_staging
+    Description: Cleans a leftover staging folder of the old product name. Only a real
+        directory directly inside the mods folder is touched; symlinks and files are
+        ignored. Jobs holding a previous mod version (old/) are kept. The dot prefix keeps
+        it out of every mod listing either way.
+
+    Args:
+        mods (Path): Resolved mods folder.
+
+    Returns:
+        None
+    """
+    for name in LEGACY_STAGING_DIR_NAMES:
+        legacy = mods / name
+        try:
+            if not os.path.lexists(legacy):
+                continue
+            if not _is_real_dir_in(mods, legacy):
+                logger.warning("Ignoring legacy staging path %s: not a plain directory", legacy)
+                continue
+            _cleanup_staging_dir(legacy)
+        except (OSError, InstallError) as exc:
+            logger.warning("Legacy staging cleanup failed for %s: %s", legacy, exc)
+
+
 def cleanup_staging(mods_folder: Path) -> None:
     """
     Function: cleanup_staging
@@ -630,20 +712,16 @@ def cleanup_staging(mods_folder: Path) -> None:
     """
     try:
         mods = _check_mods_folder(mods_folder)
+        _cleanup_legacy_staging(mods)
         base = mods / STAGING_DIR_NAME
         if base.is_symlink():
             base.unlink()
             return
-        if not base.is_dir():
+        if not os.path.lexists(base):
             return
-        for child in base.iterdir():
-            if (child / "old").exists() and not child.is_symlink():
-                logger.warning("Keeping staging job %s: it holds a previous mod version", child)
-            elif child.is_dir() or child.is_symlink():
-                _safe_rmtree(child, base)
-            else:
-                child.unlink(missing_ok=True)
-        with contextlib.suppress(OSError):
-            base.rmdir()
+        if not _is_real_dir_in(mods, base):
+            logger.warning("Ignoring staging path %s: not a plain directory", base)
+            return
+        _cleanup_staging_dir(base)
     except (OSError, InstallError) as exc:
         logger.warning("Staging cleanup failed: %s", exc)
