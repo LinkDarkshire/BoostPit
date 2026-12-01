@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import threading
 import time
-import requests
+from pathlib import Path
 
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QProgressBar, QMessageBox
 from PySide6.QtCore import Signal, QObject, Qt
@@ -14,6 +14,7 @@ from ..constants import APP_NAME
 from ..legacy.constants_legacy import APP_VERSION
 from ..legacy.config_legacy import is_packaged
 from ..legacy import util as Util
+from . import app_update
 
 class UpdaterSignals(QObject):
     """Defines signals for communicating from the worker thread to the GUI."""
@@ -52,6 +53,7 @@ class Updater:
         self.temp_dir = os.path.join(os.path.dirname(sys.executable) if is_packaged() else os.path.dirname(__file__), 'update_temp')
         self.signals = UpdaterSignals()
         self.progress_dialog = None
+        self.expected_sha256 = None
 
         self.signals.finished.connect(self._on_finish)
         self.signals.error.connect(self._on_error)
@@ -87,9 +89,15 @@ class Updater:
             if not asset:
                 raise ValueError("Could not find a suitable release package for this OS.")
 
-            download_url = asset['browser_download_url']
-            archive_path = os.path.join(self.temp_dir, asset['name'])
+            download_url = asset.get('browser_download_url')
+            safe_name = app_update.safe_asset_name(asset.get('name'))
+            if safe_name is None:
+                raise ValueError("The release package has an unacceptable file name.")
+            if not isinstance(download_url, str) or not app_update.is_allowed_download_url(download_url):
+                raise ValueError("The release package is not hosted on an allowed server.")
+            archive_path = os.path.join(self.temp_dir, safe_name)
             os.makedirs(self.temp_dir, exist_ok=True)
+            self.expected_sha256 = self._resolve_checksum(safe_name)
 
             self.signals.request_download.emit(download_url, archive_path)
         except Exception as e:
@@ -125,19 +133,31 @@ class Updater:
                 return asset
         return None
 
+    def _resolve_checksum(self, asset_name):
+        """Returns the published SHA-256 of the asset or None; aborts if a published one is unusable."""
+        assets = self.remote_version_info.get('assets', [])
+        sess = app_update.create_session()
+        try:
+            ok, digest = app_update.fetch_expected_sha256(sess, assets, asset_name)
+        finally:
+            sess.close()
+        if not ok:
+            raise ValueError("The published checksum of the release package could not be verified.")
+        return digest
+
     def _download_file_with_progress(self, url, destination_path):
-        with requests.get(url, stream=True, timeout=(10, 60), headers={'User-Agent': f'{APP_NAME}-Updater/{APP_VERSION}'}) as r:
-            r.raise_for_status()
-            total_size = int(r.headers.get('content-length', 0))
-            bytes_downloaded = 0
-            with open(destination_path, 'wb') as f:
-                for chunk in r.iter_content(chunk_size=8192):
-                    f.write(chunk)
-                    bytes_downloaded += len(chunk)
-                    if total_size > 0:
-                        progress = (bytes_downloaded / total_size) * 100
-                        self.signals.progress.emit(int(progress))
-            self.signals.progress.emit(100)
+        sess = app_update.create_session()
+        sess.headers["Accept"] = "application/octet-stream"
+        try:
+            ok = app_update.download_asset(
+                sess, url, Path(destination_path), self.expected_sha256,
+                progress=self.signals.progress.emit,
+            )
+        finally:
+            sess.close()
+        if not ok:
+            raise ValueError("Downloading the update failed or the package was rejected.")
+        self.signals.progress.emit(100)
 
     def _run_updater_script(self, source_path):
         app_path = os.path.dirname(sys.executable) if is_packaged() else os.path.dirname(os.path.abspath(__file__))

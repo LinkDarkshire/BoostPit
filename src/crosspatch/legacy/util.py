@@ -415,12 +415,20 @@ def fetch_specialized_lists(game_id, sort, page):
 
 
 def fetch_remote_version():
-    print("Fetching remote version from GitHub")
-    try:
-        with requests.get(UPDATE_URL, timeout=5) as resp:
-            return resp.json()
-    except Exception:
-        return None
+    """
+    Function: fetch_remote_version
+    Description: Fetches the latest release JSON (with asset list) through the hardened
+        update client (host allowlist, checked redirects, size limit).
+
+    Args:
+        None
+
+    Returns:
+        dict | None: The release object, or None on any failure.
+    """
+    from ..updater import app_update  # Local import to keep module import cheap
+
+    return app_update.fetch_release_data()
 
 def is_newer_version(local, remote):
     """Delegates to the shared rule in core.updates (single source of truth)."""
