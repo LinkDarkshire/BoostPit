@@ -4,6 +4,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import BoostPit.Bridge 1.0
 import "components"
+import "dialogs"
 import "shell"
 
 // Main window of the app (DESIGN 5): header with tabs, page area, bottom bar, status line.
@@ -126,5 +127,10 @@ ApplicationWindow {
 
     DialogHost {
         objectName: "dialogHost"
+    }
+
+    GameFolderDialog {
+        objectName: "gameFolderDialog"
+        controller: FirstRun
     }
 }

@@ -503,6 +503,30 @@ class PreviewStore(QObject):
         self._jobs.clear()
         self._timer.stop()
 
+    def clear_local(self) -> None:
+        """
+        Function: PreviewStore.clear_local
+        Description: Forgets all cached and failed local previews and cancels running local
+            loads. Call it after the mods folder changed, so images of the old folder are
+            neither shown nor trusted. Call in the GUI thread.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        prefix = "local/"
+        for key in [k for k in self._images if k.startswith(prefix)]:
+            self._bytes -= self._images.pop(key).sizeInBytes()
+        for key in [k for k in self._failed if k.startswith(prefix)]:
+            del self._failed[key]
+        for key in [k for k in self._jobs if k.startswith(prefix)]:
+            job = self._jobs.pop(key)
+            job.cancel.set()
+            with self._cond, contextlib.suppress(ValueError):
+                self._queue.remove(job)
+
     def drain(self, timeout_ms: int = DRAIN_TIMEOUT_MS) -> bool:
         """
         Function: PreviewStore.drain

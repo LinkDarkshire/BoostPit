@@ -36,6 +36,7 @@ from boostpit.ui.bridge.app import AppBridge
 from boostpit.ui.bridge.browser import BrowserController
 from boostpit.ui.bridge.dialogs import DialogsBridge
 from boostpit.ui.bridge.theme import ThemeBridge
+from boostpit.ui.first_run import FirstRunController, run_first_run
 from boostpit.ui.images.icon_provider import IconProvider, LogoProvider, logo_dir
 from boostpit.ui.images.preview_provider import PreviewProvider, PreviewStore
 from boostpit.ui.style.fonts import load_fonts
@@ -199,6 +200,7 @@ def _register_types() -> None:
         ("Dialogs", DialogsBridge),
         ("Browser", BrowserController),
         ("Previews", PreviewStore),
+        ("FirstRun", FirstRunController),
     ):
         qmlRegisterSingletonType(cls, MODULE_URI, 1, 0, name, _singleton_for(name))  # type: ignore[call-overload]
     _REGISTERED = True
@@ -404,10 +406,26 @@ def create_engine(
     _register_types()
     engine = QQmlApplicationEngine()
     pointer = shiboken6.getCppPointer(engine)[0]
-    mods_folder = str(ctx.config.get("mods_folder", "") or "")
-    # An empty setting must not become the current directory (Path("") resolves to it).
-    preview_store = PreviewStore(
-        ctx.client, lambda: Path(mods_folder) if mods_folder else None, api=api
+
+    def mods_dir() -> Path | None:
+        """
+        Function: create_engine.mods_dir
+        Description: Reads the mod folder from the live configuration (the first-run dialog
+            may set it after the engine was created). An empty setting must not become the
+            current directory (Path("") resolves to it).
+
+        Args:
+            None
+
+        Returns:
+            Path | None: The mod folder, or None if not configured.
+        """
+        value = str(ctx.config.get("mods_folder", "") or "")
+        return Path(value) if value else None
+
+    preview_store = PreviewStore(ctx.client, mods_dir, api=api)
+    first_run = FirstRunController(
+        ctx.paths, ctx.config, pool=ctx.pool, on_mods_folder_changed=preview_store.clear_local
     )
     _INSTANCES[pointer] = {
         "Theme": theme,
@@ -415,6 +433,7 @@ def create_engine(
         "Dialogs": dialogs,
         "Browser": browser,
         "Previews": preview_store,
+        "FirstRun": first_run,
     }
     factory = _BlockedFactory()
     engine.setNetworkAccessManagerFactory(factory)
@@ -439,6 +458,7 @@ def create_engine(
         preview_provider,
     )
     engine.cp_owns_browser = owns_browser  # type: ignore[attr-defined]
+    engine.cp_first_run = first_run  # type: ignore[attr-defined]
     engine.destroyed.connect(partial(_INSTANCES.pop, pointer, None))
     engine.cp_pool = ctx.pool  # type: ignore[attr-defined]
 
@@ -536,6 +556,9 @@ def run(argv: list[str] | None = None) -> int:
     except UiLoadError as exc:
         _LOG.error("%s", exc)
         return 1
+    if not run_first_run(paths, config, controller=engine.cp_first_run):  # type: ignore[attr-defined]
+        shutdown_engine(engine)
+        return 0
     code = int(app.exec())
     shutdown_engine(engine)
     return code
