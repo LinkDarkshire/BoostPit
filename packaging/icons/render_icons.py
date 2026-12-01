@@ -1,5 +1,5 @@
 """
-Renders the CrossPatch app icons (PNG set and Windows ICO) from the logo SVGs.
+Renders the BoostPit app icons (PNG set and Windows ICO) from the logo SVGs.
 
 Uses only PySide6/QtSvg (offscreen, no display needed). Usage:
 
@@ -21,6 +21,10 @@ from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageWriter, QPainte
 from PySide6.QtSvg import QSvgRenderer  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))  # APP_ID without installing the package
+
+from boostpit.constants import APP_ID  # noqa: E402
+
 ASSETS = ROOT / "src" / "boostpit" / "assets"
 LOGO_DIR = ASSETS / "logo"
 MARK_SVG = LOGO_DIR / "boostpit-mark.svg"
@@ -183,8 +187,8 @@ def render_all(
 
     Args:
         icon_dir (Path): Root of the hicolor tree for the PNG set.
-        assets_dir (Path): Directory receiving crosspatch.ico.
-        logo_dir (Path): Directory receiving crosspatch-256.png.
+        assets_dir (Path): Directory receiving boostpit.ico.
+        logo_dir (Path): Directory receiving boostpit-256.png.
 
     Returns:
         list[Path]: All written files.
@@ -194,15 +198,15 @@ def render_all(
     for size in sorted(set(PNG_SIZES) | set(ICO_SIZES)):
         pngs[size] = image_to_png_bytes(render_mark(size))
     for size in PNG_SIZES:
-        target = icon_dir / f"{size}x{size}" / "apps" / "crosspatch.png"
+        target = icon_dir / f"{size}x{size}" / "apps" / f"{APP_ID}.png"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(pngs[size])
         written.append(target)
-    window_icon = logo_dir / "crosspatch-256.png"
+    window_icon = logo_dir / "boostpit-256.png"
     window_icon.parent.mkdir(parents=True, exist_ok=True)
     window_icon.write_bytes(pngs[256])
     written.append(window_icon)
-    ico = assets_dir / "crosspatch.ico"
+    ico = assets_dir / "boostpit.ico"
     ico.parent.mkdir(parents=True, exist_ok=True)
     ico.write_bytes(build_ico({s: pngs[s] for s in ICO_SIZES}))
     written.append(ico)
@@ -265,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         int: Process exit code (0 on success).
     """
-    parser = argparse.ArgumentParser(description="Render CrossPatch icons from SVG.")
+    parser = argparse.ArgumentParser(description="Render BoostPit icons from SVG.")
     parser.add_argument(
         "--contact-sheet",
         type=Path,

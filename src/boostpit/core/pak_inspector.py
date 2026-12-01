@@ -200,8 +200,8 @@ def _candidates(system: str, appdir: Path, repo_root: Path) -> list[Path]:
     """
     exe = f"{PARSER_NAME}.exe" if system == "Windows" else PARSER_NAME
     result = [
-        appdir / "usr" / "lib" / "crosspatch" / exe,
-        appdir / "usr" / "lib" / "crosspatch" / "parser" / exe,
+        appdir / "usr" / "lib" / "boostpit" / exe,
+        appdir / "usr" / "lib" / "boostpit" / "parser" / exe,
     ]
     for tfm in _TARGET_FRAMEWORKS:
         base = repo_root / "tools" / PARSER_NAME / "bin" / "Release" / tfm

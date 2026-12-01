@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.linkdarkshire.BoostPit</id>
+  <name>BoostPit</name>
+  <summary>Mod Manager for Sonic Racing CrossWorlds</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <description>
+    <p>BoostPit installs, updates and removes mods for Sonic Racing CrossWorlds on Linux and Windows.</p>
+  </description>
+  <launchable type="desktop-id">io.github.linkdarkshire.BoostPit.desktop</launchable>
+  <url type="homepage">https://github.com/LinkDarkshire/BoostPit</url>
+  <url type="bugtracker">https://github.com/LinkDarkshire/BoostPit/issues</url>
+  <provides>
+    <binary>boostpit</binary>
+  </provides>
+  <categories>
+    <category>Game</category>
+    <category>Utility</category>
+  </categories>
+  <content_rating type="oars-1.1"/>
+</component>

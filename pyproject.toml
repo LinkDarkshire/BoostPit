@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "boostpit"
 dynamic = ["version"]
-description = "Mod manager for Sonic Racing CrossWorlds (Linux and Windows)"
+description = "BoostPit – Mod Manager for Sonic Racing CrossWorlds (based on CrossPatch)"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "GPL-3.0-only"
@@ -28,6 +28,11 @@ dev = [
   "responses>=0.25",
   "types-requests",
 ]
+
+[project.urls]
+Homepage = "https://github.com/LinkDarkshire/BoostPit"
+Source = "https://github.com/LinkDarkshire/BoostPit"
+Upstream = "https://github.com/nockcs/CrossPatch"
 
 [project.gui-scripts]
 boostpit = "boostpit.app:main"

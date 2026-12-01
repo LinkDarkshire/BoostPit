@@ -139,7 +139,7 @@ def _open(url: str) -> BinaryIO:
         raise FetchError(f"Only https is allowed: {url}")
     opener = urllib.request.build_opener(_HttpsOnlyRedirect)
     request = urllib.request.Request(  # noqa: S310 (scheme checked above)
-        url, headers={"User-Agent": "crosspatch-build"}
+        url, headers={"User-Agent": "boostpit-build"}
     )
     response: BinaryIO = opener.open(request, timeout=TIMEOUT)
     return response
