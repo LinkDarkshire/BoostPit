@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from http.cookiejar import DefaultCookiePolicy
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from requests.cookies import RequestsCookieJar
@@ -26,6 +26,8 @@ _LOG = logging.getLogger(__name__)
 ALLOWED_HOSTS = frozenset({"api.github.com"})
 TIMEOUT = (5.0, 10.0)
 MAX_RESPONSE_BYTES = 1024**2
+MAX_REDIRECTS = 3
+_REDIRECT_CODES = frozenset({301, 302, 307, 308})
 _CHUNK = 16 * 1024
 _TAG_RE = re.compile(r"[A-Za-z0-9._+\-]{1,64}")
 DISABLE_ENV = "BOOSTPIT_DISABLE_UPDATES"
@@ -169,6 +171,44 @@ def _read_limited(resp: requests.Response) -> bytes | None:
     return b"".join(chunks)
 
 
+def _fetch_following_redirects(sess: requests.Session, url: str) -> bytes | None:
+    """
+    Function: _fetch_following_redirects
+    Description: Fetches a URL and manually follows at most MAX_REDIRECTS redirects.
+        Every target must pass _is_allowed_url before a request is sent to it.
+
+    Args:
+        sess (requests.Session): Session used for all requests.
+        url (str): Initial, already validated URL.
+
+    Returns:
+        bytes | None: The response body, or None on HTTP error, forbidden redirect
+            target, too many redirects or oversized body.
+
+    Raises:
+        requests.RequestException: On network errors.
+    """
+    current = url
+    for hops in range(MAX_REDIRECTS + 1):
+        resp = sess.get(current, timeout=TIMEOUT, stream=True, verify=True, allow_redirects=False)
+        with resp:
+            if resp.status_code in _REDIRECT_CODES:
+                if hops == MAX_REDIRECTS:
+                    _LOG.warning("Update check: too many redirects")
+                    return None
+                target = urljoin(current, resp.headers.get("Location", ""))
+                if not _is_allowed_url(target):
+                    _LOG.warning("Update check: redirect to a disallowed target ignored")
+                    return None
+                current = target
+                continue
+            if resp.status_code != 200:
+                _LOG.info("Update check: HTTP %d", resp.status_code)
+                return None
+            return _read_limited(resp)
+    return None  # pragma: no cover - loop always returns
+
+
 def check_latest_release(
     session: requests.Session | None = None, current: str = APP_VERSION
 ) -> ReleaseInfo | None:
@@ -190,14 +230,7 @@ def check_latest_release(
     own = session is None
     sess = create_session() if session is None else session
     try:
-        resp = sess.get(
-            UPDATE_URL, timeout=TIMEOUT, stream=True, verify=True, allow_redirects=False
-        )
-        with resp:
-            if resp.status_code != 200:
-                _LOG.info("Update check: HTTP %d", resp.status_code)
-                return None
-            body = _read_limited(resp)
+        body = _fetch_following_redirects(sess, UPDATE_URL)
     except requests.RequestException as exc:
         _LOG.info("Update check failed: %s", type(exc).__name__)
         return None

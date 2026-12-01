@@ -126,7 +126,7 @@ class Updater:
         return None
 
     def _download_file_with_progress(self, url, destination_path):
-        with requests.get(url, stream=True, headers={'User-Agent': f'{APP_NAME}-Updater/{APP_VERSION}'}) as r:
+        with requests.get(url, stream=True, timeout=(10, 60), headers={'User-Agent': f'{APP_NAME}-Updater/{APP_VERSION}'}) as r:
             r.raise_for_status()
             total_size = int(r.headers.get('content-length', 0))
             bytes_downloaded = 0
