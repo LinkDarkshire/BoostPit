@@ -36,7 +36,7 @@ from boostpit.core.previews import (
     is_allowed_image_url,
     preview_entry_from_gb,
 )
-from boostpit.errors import GameBananaError, ImageDecodeError
+from boostpit.errors import DownloadCancelled, GameBananaError, ImageDecodeError
 from boostpit.gamebanana.api import GameBananaApi
 from boostpit.gamebanana.cache import DiskCache
 from boostpit.gamebanana.client import GameBananaClient
@@ -663,13 +663,15 @@ class PreviewStore(QObject):
 
         Args:
             url (str): Image URL, must pass is_allowed_image_url.
-            cancel (threading.Event): Cancellation flag, checked before the download.
+            cancel (threading.Event): Cancellation flag, passed on to the client so a
+                running download is aborted too.
 
         Returns:
             bytes: Image data.
 
         Raises:
-            PreviewCancelled: If cancelled before the download.
+            PreviewCancelled: If cancelled before or during the download (no stale
+                fallback, no failure entry).
             ImageDecodeError: If the URL is not allowed.
             GameBananaError: If the download failed and no cache entry exists.
         """
@@ -678,7 +680,9 @@ class PreviewStore(QObject):
         if cancel.is_set():
             raise PreviewCancelled
         try:
-            return self._client.get_bytes(url, cache_ttl=IMAGE_TTL)
+            return self._client.get_bytes(url, cache_ttl=IMAGE_TTL, cancel=cancel)
+        except DownloadCancelled as exc:
+            raise PreviewCancelled from exc
         except GameBananaError:
             if self._cache is not None:
                 stale = self._cache.get(DiskCache.key_for(url, None), IMAGE_TTL, allow_stale=True)

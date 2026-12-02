@@ -19,7 +19,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 
 from boostpit.constants import GB_API_BASE, USER_AGENT
-from boostpit.errors import ApiError, GameBananaError, NetworkError
+from boostpit.errors import ApiError, DownloadCancelled, GameBananaError, NetworkError
 from boostpit.gamebanana.cache import DiskCache
 
 _LOG = logging.getLogger(__name__)
@@ -187,7 +187,13 @@ class GameBananaClient:
             cache.put(key, body)
         return parsed
 
-    def get_bytes(self, url: str, *, cache_ttl: int | None = None) -> bytes:
+    def get_bytes(
+        self,
+        url: str,
+        *,
+        cache_ttl: int | None = None,
+        cancel: threading.Event | None = None,
+    ) -> bytes:
         """
         Function: GameBananaClient.get_bytes
         Description: Downloads a small binary resource (preview image) from the
@@ -196,6 +202,8 @@ class GameBananaClient:
         Args:
             url (str): Absolute https URL on images.gamebanana.com.
             cache_ttl (int | None): Cache lifetime in seconds; None or 0 disables caching.
+            cancel (threading.Event | None): If set (also during the download), the
+                download is aborted, the connection closed and nothing is cached.
 
         Returns:
             bytes: The response body (at most 5 MiB).
@@ -204,8 +212,10 @@ class GameBananaClient:
             GameBananaError: If the URL is not an allowed image URL or the body is too large.
             NetworkError: On connection failure or timeout.
             ApiError: On HTTP errors.
+            DownloadCancelled: If the cancel event was set before or during the download.
         """
         _check_image_url(url)
+        _raise_if_cancelled(cancel)
         cache = self._cache
         use_cache = cache is not None and (cache_ttl or 0) > 0
         key = DiskCache.key_for(url, None) if use_cache else ""
@@ -213,7 +223,10 @@ class GameBananaClient:
             hit = cache.get(key, cache_ttl or 0)
             if hit is not None and len(hit) <= MAX_IMAGE_BYTES:
                 return hit
-        body = self._fetch(url, None, MAX_IMAGE_BYTES, urlsplit(url).path, redirects=False)
+        body = self._fetch(
+            url, None, MAX_IMAGE_BYTES, urlsplit(url).path, redirects=False, cancel=cancel
+        )
+        _raise_if_cancelled(cancel)
         if cache is not None and use_cache:
             cache.put(key, body)
         return body
@@ -226,6 +239,7 @@ class GameBananaClient:
         label: str,
         *,
         redirects: bool = True,
+        cancel: threading.Event | None = None,
     ) -> bytes:
         """
         Function: GameBananaClient._fetch
@@ -239,6 +253,7 @@ class GameBananaClient:
             limit (int): Maximum accepted body size in bytes.
             label (str): Path used for log messages.
             redirects (bool): Whether redirects are followed. Defaults to True.
+            cancel (threading.Event | None): Optional cancellation flag. Defaults to None.
 
         Returns:
             bytes: The response body.
@@ -248,9 +263,10 @@ class GameBananaClient:
             ApiError: On HTTP errors, oversized responses or too many redirects
                 (code BAD_REDIRECT).
             GameBananaError: If an image response is too large.
+            DownloadCancelled: If the cancel event is set.
         """
         for _hop in range(MAX_REDIRECTS + 1):
-            target = self._fetch_once(url, params, limit, label, follow=redirects)
+            target = self._fetch_once(url, params, limit, label, follow=redirects, cancel=cancel)
             if isinstance(target, bytes):
                 return target
             url = target
@@ -265,6 +281,7 @@ class GameBananaClient:
         label: str,
         *,
         follow: bool,
+        cancel: threading.Event | None = None,
     ) -> bytes | str:
         """
         Function: GameBananaClient._fetch_once
@@ -277,6 +294,8 @@ class GameBananaClient:
             limit (int): Maximum accepted body size in bytes.
             label (str): Path used for log messages.
             follow (bool): Whether a redirect response may be followed.
+            cancel (threading.Event | None): Optional cancellation flag, checked before the
+                request, between chunks and watched while a read blocks. Defaults to None.
 
         Returns:
             bytes | str: The body, or the next URL if a valid redirect was received.
@@ -285,8 +304,11 @@ class GameBananaClient:
             NetworkError: On connection failure, timeout or exceeded read deadline.
             ApiError: On HTTP errors, bad redirects or oversized responses.
             GameBananaError: If a response is too large.
+            DownloadCancelled: If the cancel event is set (not counted as a network error).
         """
+        _raise_if_cancelled(cancel)
         self._limiter.acquire()
+        _raise_if_cancelled(cancel)
         started = time.monotonic()
         try:
             resp = self._session.get(
@@ -330,10 +352,19 @@ class GameBananaClient:
             watchdog = threading.Timer(remaining, _on_deadline)
             watchdog.daemon = True
             watchdog.start()
+            finished = threading.Event()
+            if cancel is not None:
+                threading.Thread(
+                    target=_watch_cancel,
+                    args=(cancel, finished, resp),
+                    name="gb-cancel-watch",
+                    daemon=True,
+                ).start()
             chunks: list[bytes] = []
             size = 0
             try:
                 for chunk in resp.iter_content(_CHUNK):
+                    _raise_if_cancelled(cancel)
                     size += len(chunk)
                     if size > limit:
                         raise _too_large(limit)
@@ -341,10 +372,12 @@ class GameBananaClient:
                         raise NetworkError("Read deadline exceeded")
                     chunks.append(chunk)
             except (requests.ConnectionError, requests.Timeout) as exc:
+                _raise_if_cancelled(cancel)
                 if expired.is_set():
                     raise NetworkError("Read deadline exceeded") from exc
                 raise NetworkError(f"Network failure: {type(exc).__name__}") from exc
             except requests.RequestException as exc:
+                _raise_if_cancelled(cancel)
                 if expired.is_set():
                     raise NetworkError("Read deadline exceeded") from exc
                 raise NetworkError(
@@ -352,14 +385,58 @@ class GameBananaClient:
                 ) from exc
             except (AttributeError, ValueError, OSError) as exc:
                 # A read cut off by the watchdog may fail with low-level errors.
+                _raise_if_cancelled(cancel)
                 if expired.is_set():
                     raise NetworkError("Read deadline exceeded") from exc
                 raise
             finally:
                 watchdog.cancel()
+                finished.set()
+            _raise_if_cancelled(cancel)
             if expired.is_set():
                 raise NetworkError("Read deadline exceeded")
             return b"".join(chunks)
+
+
+def _raise_if_cancelled(cancel: threading.Event | None) -> None:
+    """
+    Function: _raise_if_cancelled
+    Description: Raises DownloadCancelled if the optional cancel event is set.
+
+    Args:
+        cancel (threading.Event | None): Cancellation flag or None.
+
+    Returns:
+        None
+
+    Raises:
+        DownloadCancelled: If the event is set.
+    """
+    if cancel is not None and cancel.is_set():
+        raise DownloadCancelled("Download cancelled")
+
+
+def _watch_cancel(
+    cancel: threading.Event, finished: threading.Event, resp: requests.Response
+) -> None:
+    """
+    Function: _watch_cancel
+    Description: Helper thread body: aborts a blocked read of the response as soon as the
+        cancel event is set, and ends when the download is finished.
+
+    Args:
+        cancel (threading.Event): Cancellation flag of the caller.
+        finished (threading.Event): Set by the reader when the download ended.
+        resp (requests.Response): The streaming response to abort.
+
+    Returns:
+        None
+    """
+    while not finished.is_set():
+        if cancel.wait(0.05):
+            if not finished.is_set():
+                _abort_response(resp)
+            return
 
 
 def _abort_response(resp: requests.Response) -> None:
