@@ -22,7 +22,9 @@ from boostpit.config import needs_first_run, save_config
 from boostpit.constants import APP_NAME
 from boostpit.core.game import game_targets, is_valid_game_dir, validate_game_dir
 from boostpit.core.mods_folder import (
+    CODE_ACCESS,
     CODE_CREATE,
+    CODE_FOREIGN_OWNER,
     CODE_HOME,
     CODE_NETWORK,
     CODE_NO_PARENT,
@@ -31,11 +33,14 @@ from boostpit.core.mods_folder import (
     CODE_OVERLAP,
     CODE_ROOT,
     CODE_SYSTEM,
+    CODE_WORLD_WRITABLE,
+    CONFIRM_NO_PERMISSIONS,
+    CONFIRM_SHARED,
     ModsFolderError,
     check_mods_folder,
     check_overlap,
     create_mods_folder,
-    looks_like_mods_folder,
+    mods_folder_confirmation,
 )
 from boostpit.core.steam import GameInstall, find_game_installs
 from boostpit.errors import BoostPitError, InvalidGameFolderError
@@ -86,6 +91,11 @@ def mods_folder_message(error: ModsFolderError) -> str:
         ),
         CODE_NOT_A_FOLDER: _tr("This is not a folder. Please choose another one."),
         CODE_NO_PARENT: _tr("The parent folder does not exist. Please check the path."),
+        CODE_ACCESS: _tr("This folder cannot be accessed. Please check its permissions."),
+        CODE_WORLD_WRITABLE: _tr(
+            "Every user could change this folder. Please choose one that only you can write to."
+        ),
+        CODE_FOREIGN_OWNER: _tr("This folder belongs to another user. Please choose your own."),
         CODE_CREATE: _tr("This folder cannot be created. Please choose another one."),
     }
     return texts.get(error.code, _tr("This folder cannot be used. Please choose another one."))
@@ -605,11 +615,31 @@ class FirstRunController(QObject):
             _LOG.warning("Cannot check mod folder %s", text, exc_info=True)
             self._set_message(_tr("This folder cannot be created. Please choose another one."))
             return
-        if resolved.is_dir() and not looks_like_mods_folder(resolved):
+        try:
+            reason = mods_folder_confirmation(resolved)
+        except ModsFolderError as exc:
+            self._set_message(mods_folder_message(exc))
+            return
+        if reason is not None:
             self._pending_mods = resolved
-            self._set_message(
-                _tr("This folder is not empty and does not look like a mod folder. Use it anyway?")
-            )
+            if reason == CONFIRM_NO_PERMISSIONS:
+                self._set_message(
+                    _tr(
+                        "Drive without access permissions - other users could change your "
+                        "mods. Use anyway?"
+                    )
+                )
+            elif reason == CONFIRM_SHARED:
+                self._set_message(
+                    _tr("Other users may be able to change this folder. Use it anyway?")
+                )
+            else:
+                self._set_message(
+                    _tr(
+                        "This folder is not empty and does not look like a mod folder. "
+                        "Use it anyway?"
+                    )
+                )
             self.confirmChanged.emit()
             return
         self._take_mods_folder(resolved)

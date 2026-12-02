@@ -232,6 +232,10 @@ class PreviewStore(QObject):
         self._bytes = 0
         self._rev: dict[str, int] = {}
         self._jobs: dict[str, _Job] = {}
+        # Sizes of shown local images (for reloading after a folder change) and the keys
+        # being reloaded; both only hold keys that are still wanted.
+        self._sizes: dict[str, QSize] = {}
+        self._reloading: set[str] = set()
         self._wanted: dict[str, dict[str, int]] = {}
         self._failed: dict[str, tuple[float, str]] = {}
         self._timer = QTimer(self)
@@ -276,6 +280,8 @@ class PreviewStore(QObject):
                 if width > 0 and height > 0
                 else DEFAULT_SIZE
             )
+            if key.startswith("local/"):
+                self._sizes[key] = size
             self._enqueue(_Job(key, size))
         return ""
 
@@ -304,6 +310,8 @@ class PreviewStore(QObject):
         if sources:
             return
         del self._wanted[key]
+        self._sizes.pop(key, None)
+        self._reloading.discard(key)
         job = self._jobs.pop(key, None)
         if job is not None:
             job.cancel.set()
@@ -401,7 +409,12 @@ class PreviewStore(QObject):
             if image is None:
                 _LOG.debug("Preview request failed: %s", error)
                 self._failed[job.key] = (time.monotonic(), error)
+                if job.key in self._reloading:
+                    self._reloading.discard(job.key)
+                    for source in list(self._wanted.get(job.key, ())):
+                        self.ready.emit(source, "")  # placeholder instead of the old image
                 continue
+            self._reloading.discard(job.key)
             self._store(job.key, image)
             delivered += 1
             for source in list(self._wanted.get(job.key, ())):
@@ -506,9 +519,10 @@ class PreviewStore(QObject):
     def clear_local(self) -> None:
         """
         Function: PreviewStore.clear_local
-        Description: Forgets all cached and failed local previews and cancels running local
-            loads. Call it after the mods folder changed, so images of the old folder are
-            neither shown nor trusted. Call in the GUI thread.
+        Description: Forgets all cached and failed local previews, cancels running local
+            loads and requests the still displayed ones again. Call it after the mods folder
+            changed, so images of the old folder are neither shown nor trusted. Call in the
+            GUI thread.
 
         Args:
             None
@@ -519,6 +533,7 @@ class PreviewStore(QObject):
         prefix = "local/"
         for key in [k for k in self._images if k.startswith(prefix)]:
             self._bytes -= self._images.pop(key).sizeInBytes()
+            self._rev.pop(key, None)
         for key in [k for k in self._failed if k.startswith(prefix)]:
             del self._failed[key]
         for key in [k for k in self._jobs if k.startswith(prefix)]:
@@ -526,6 +541,15 @@ class PreviewStore(QObject):
             job.cancel.set()
             with self._cond, contextlib.suppress(ValueError):
                 self._queue.remove(job)
+        for key in [k for k in self._sizes if k.startswith(prefix) and k not in self._wanted]:
+            del self._sizes[key]
+        # Images that are still shown are requested again (from the new folder); QML gets
+        # ready() when they arrive, or keeps the placeholder if the new folder has no such file.
+        for key in [k for k in self._wanted if k.startswith(prefix)]:
+            self._reloading.add(key)
+            for source in list(self._wanted.get(key, {})):
+                self.ready.emit(source, "")  # show the placeholder until the new image arrives
+            self._enqueue(_Job(key, self._sizes.get(key, DEFAULT_SIZE)))
 
     def drain(self, timeout_ms: int = DRAIN_TIMEOUT_MS) -> bool:
         """

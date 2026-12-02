@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+import stat
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Final
 
@@ -24,6 +26,13 @@ CODE_OVERLAP: Final = "overlap"
 CODE_NOT_A_FOLDER: Final = "not_a_folder"
 CODE_NO_PARENT: Final = "no_parent"
 CODE_CREATE: Final = "create"
+CODE_ACCESS: Final = "access"
+CODE_FOREIGN_OWNER: Final = "foreign_owner"
+CODE_WORLD_WRITABLE: Final = "world_writable"
+# Confirmation reasons of mods_folder_confirmation (not errors).
+CONFIRM_UNRELATED: Final = "unrelated"
+CONFIRM_SHARED: Final = "shared"
+CONFIRM_NO_PERMISSIONS: Final = "no_permissions"
 
 # First path components below "/" that are never a mod folder on Linux.
 _LINUX_SYSTEM_TOPS: Final = frozenset(
@@ -53,6 +62,11 @@ _LINUX_ALLOWED: Final = frozenset(
 )
 _WINDOWS_ENV_KEYS: Final = ("WINDIR", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMDATA")
 _SCAN_LIMIT: Final = 200
+_MOUNTINFO: Final = Path("/proc/self/mountinfo")
+_MOUNTINFO_MAX_BYTES: Final = 1024 * 1024
+# Filesystems without Unix permissions: the mount shows every folder as 0777 for its owner.
+_NO_PERMISSION_FS: Final = frozenset({"vfat", "msdos", "exfat", "ntfs", "ntfs3", "fuseblk"})
+_OCTAL_ESCAPE: Final = re.compile(rb"\\([0-7]{3})")
 
 
 class ModsFolderError(BoostPitError):
@@ -205,6 +219,9 @@ def _linux_blocked(path: PurePath) -> bool:
         bool: True for /etc, /usr, /var (except /var/home) and the other system trees.
     """
     parts = path.parts
+    # The shared temp folders themselves; private subfolders pass the ownership check.
+    if parts[1:] in (("tmp",), ("var", "tmp")):
+        return True
     if len(parts) < 2 or parts[1] not in _LINUX_SYSTEM_TOPS:
         return False
     return not (len(parts) >= 3 and (parts[1], parts[2]) in _LINUX_ALLOWED)
@@ -218,6 +235,7 @@ def check_mods_folder(
     home: Path | None = None,
     system: str | None = None,
     env: Mapping[str, str] | None = None,
+    resolve: Callable[[Path], PurePath] | None = None,
 ) -> Path:
     """
     Function: check_mods_folder
@@ -234,6 +252,8 @@ def check_mods_folder(
         system (str | None): "windows" or "linux"; None uses this system. A foreign platform
             name skips resolving (tests only).
         env (Mapping[str, str] | None): Environment; None uses os.environ.
+        resolve (Callable[[Path], PurePath] | None): Replacement for Path.resolve (tests, e.g.
+            a mapped drive that resolves to a network path).
 
     Returns:
         Path: The resolved mod folder.
@@ -253,7 +273,9 @@ def check_mods_folder(
     native = (name == "windows") == (sys.platform == "win32")
     resolved: PurePath
     try:
-        if native:
+        if resolve is not None:
+            resolved = resolve(path)
+        elif native:
             if not path.is_absolute():
                 raise ModsFolderError(
                     CODE_NOT_ABSOLUTE, f"Relative path: {raw!r}", user_hint="Use a full path."
@@ -265,6 +287,14 @@ def check_mods_folder(
         raise ModsFolderError(
             CODE_CREATE, f"Cannot resolve {raw!r}: {exc}", user_hint="Folder cannot be used."
         ) from exc
+    if name == "windows":
+        resolved = _strip_local_prefix(resolved)
+    if name == "windows" and str(resolved).startswith(("\\\\", "//")):
+        raise ModsFolderError(
+            CODE_NETWORK,
+            f"Resolved to a network or device path: {resolved}",
+            user_hint="Network and device paths cannot be used as mod folder.",
+        )
     if resolved.parent == resolved:
         raise ModsFolderError(
             CODE_ROOT, f"Root folder refused: {resolved}", user_hint="Do not use a drive root."
@@ -287,14 +317,195 @@ def check_mods_folder(
             user_hint="System folders cannot be used as mod folder.",
         )
     if isinstance(resolved, Path):
-        check_overlap(resolved, game_root.resolve() if game_root else None, targets)
-        if resolved.exists() and not resolved.is_dir():
-            raise ModsFolderError(
-                CODE_NOT_A_FOLDER, f"Not a folder: {resolved}", user_hint="This is not a folder."
-            )
+        try:
+            check_overlap(resolved, game_root.resolve() if game_root else None, targets)
+            if resolved.exists() and not resolved.is_dir():
+                raise ModsFolderError(
+                    CODE_NOT_A_FOLDER,
+                    f"Not a folder: {resolved}",
+                    user_hint="This is not a folder.",
+                )
+            _check_owner(resolved)
+        except OSError as exc:
+            raise _access_error(resolved, exc) from exc
     elif game_root is not None:
         check_overlap(resolved, game_root, targets)  # type: ignore[arg-type]
     return resolved if isinstance(resolved, Path) else Path(str(resolved))
+
+
+def _strip_local_prefix(path: PurePath) -> PurePath:
+    """
+    Function: _strip_local_prefix
+    Description: Removes the Windows extended-length prefix from a local drive path (the
+        long form of a drive path). UNC and device forms keep their prefix so that they are refused.
+
+    Args:
+        path (PurePath): A resolved path.
+
+    Returns:
+        PurePath: The path without the prefix if it names a local drive, else unchanged.
+    """
+    text = str(path)
+    if text.startswith("\\\\?\\") and len(text) > 6 and text[5] == ":" and text[4].isalpha():
+        return PureWindowsPath(text[4:])
+    return path
+
+
+def _access_error(path: PurePath, exc: OSError) -> ModsFolderError:
+    """
+    Function: _access_error
+    Description: Wraps a filesystem error (for example PermissionError) for the user.
+
+    Args:
+        path (PurePath): The folder that could not be examined.
+        exc (OSError): The original error.
+
+    Returns:
+        ModsFolderError: With CODE_ACCESS.
+    """
+    return ModsFolderError(
+        CODE_ACCESS,
+        f"Cannot access {path}: {exc}",
+        user_hint="This folder cannot be accessed. Check the permissions.",
+    )
+
+
+def _owner_probe(path: Path) -> Path:
+    """
+    Function: _owner_probe
+    Description: Returns the folder whose owner matters: the folder itself if it exists,
+        otherwise its parent (where it would be created).
+
+    Args:
+        path (Path): Resolved mod folder.
+
+    Returns:
+        Path: The existing folder to examine.
+    """
+    return path if path.exists() else path.parent
+
+
+def _fs_type(path: Path) -> str | None:
+    """
+    Function: _fs_type
+    Description: Finds the filesystem type of the mount that holds a path by reading
+        /proc/self/mountinfo (at most 1 MiB). The longest matching mount point wins; octal
+        escapes (a space is written as a backslash and 040) in mount points are decoded.
+
+    Args:
+        path (Path): Resolved absolute path.
+
+    Returns:
+        str | None: The type (for example "ext4" or "vfat"), or None if unknown or unreadable.
+    """
+    try:
+        with _MOUNTINFO.open("rb") as handle:
+            raw = handle.read(_MOUNTINFO_MAX_BYTES + 1)
+        if len(raw) > _MOUNTINFO_MAX_BYTES:
+            return None
+        best: tuple[int, str] | None = None
+        for line in raw.split(b"\n"):
+            left, sep, right = line.partition(b" - ")
+            fields = left.split(b" ")
+            if not sep or len(fields) < 5 or not right:
+                continue
+            point = os.fsdecode(_OCTAL_ESCAPE.sub(lambda m: bytes([int(m[1], 8)]), fields[4]))
+            mount = Path(point)
+            if path == mount or path.is_relative_to(mount):
+                fs_type = os.fsdecode(right.split(b" ")[0])
+                if best is None or len(mount.parts) > best[0]:
+                    best = (len(mount.parts), fs_type)
+        return best[1] if best else None
+    except (OSError, ValueError):
+        return None
+
+
+def _check_owner(path: Path) -> None:
+    """
+    Function: _check_owner
+    Description: On POSIX systems refuses a folder (or, for a new one, its parent) that is
+        owned by another user (which excludes foreign home folders) or writable for everybody,
+        and refuses an ancestor that everybody may write to without the sticky bit. The only
+        exception is a folder of your own on a filesystem without Unix permissions (FAT, exFAT,
+        NTFS, fuseblk), which shows 0777 for everything; mods_folder_confirmation asks then.
+        Does nothing on Windows, where st_mode carries no permission bits worth checking.
+
+    Args:
+        path (Path): Resolved mod folder.
+
+    Returns:
+        None
+
+    Raises:
+        ModsFolderError: With CODE_FOREIGN_OWNER or CODE_WORLD_WRITABLE.
+        OSError: If the folder cannot be examined.
+    """
+    if not hasattr(os, "getuid"):
+        return
+    probe = _owner_probe(path)
+    if not probe.exists():
+        return  # reported later as missing parent
+    info = probe.stat()
+    if info.st_uid != os.getuid():
+        raise ModsFolderError(
+            CODE_FOREIGN_OWNER,
+            f"Folder belongs to another user: {probe}",
+            user_hint="This folder belongs to another user.",
+        )
+    # Writable for everybody (0777, also with the sticky bit like /tmp): anyone could plant
+    # files that the game would load, so this is refused, not asked. Group write is only asked.
+    if info.st_mode & stat.S_IWOTH and _fs_type(probe) not in _NO_PERMISSION_FS:
+        raise ModsFolderError(
+            CODE_WORLD_WRITABLE,
+            f"Folder is writable for everybody: {probe}",
+            user_hint="This folder can be changed by every user.",
+        )
+    for ancestor in probe.parents:
+        mode = ancestor.stat().st_mode
+        if (
+            mode & stat.S_IWOTH
+            and not mode & stat.S_ISVTX
+            and _fs_type(ancestor) not in _NO_PERMISSION_FS
+        ):
+            raise ModsFolderError(
+                CODE_WORLD_WRITABLE,
+                f"Parent folder is writable for everybody: {ancestor}",
+                user_hint="A parent folder can be changed by every user.",
+            )
+
+
+def mods_folder_confirmation(path: Path) -> str | None:
+    """
+    Function: mods_folder_confirmation
+    Description: Tells whether the user has to confirm a folder that passed check_mods_folder:
+        a non-empty folder without mod files (CONFIRM_UNRELATED), or a folder (or, for a new
+        one, its parent) that the group can write to (CONFIRM_SHARED; group write is common
+        with umask 002, so it is asked, not refused), or a folder on a drive without access
+        permissions (CONFIRM_NO_PERMISSIONS). Other world-writable folders were already
+        refused by check_mods_folder.
+
+    Args:
+        path (Path): Resolved mod folder.
+
+    Returns:
+        str | None: A CONFIRM_* reason, or None if no question is needed.
+
+    Raises:
+        ModsFolderError: With CODE_ACCESS if the folder cannot be examined.
+    """
+    try:
+        probe = _owner_probe(path)
+        if probe.exists() and os.name != "nt":
+            mode = probe.stat().st_mode
+            if mode & stat.S_IWOTH and _fs_type(probe) in _NO_PERMISSION_FS:
+                return CONFIRM_NO_PERMISSIONS
+            if mode & stat.S_IWGRP:
+                return CONFIRM_SHARED
+        if path.is_dir() and not looks_like_mods_folder(path):
+            return CONFIRM_UNRELATED
+    except OSError as exc:
+        raise _access_error(path, exc) from exc
+    return None
 
 
 def looks_like_mods_folder(path: Path) -> bool:
@@ -366,16 +577,24 @@ def create_mods_folder(path: Path) -> None:
         ModsFolderError: With CODE_NO_PARENT if the parent is missing, CODE_CREATE if the
             folder cannot be created.
     """
-    if path.is_dir():
-        return
-    if not path.parent.is_dir():
+    try:
+        if path.is_dir():
+            return
+        parent_ok = path.parent.is_dir()
+    except OSError as exc:
+        raise _access_error(path, exc) from exc
+    if not parent_ok:
         raise ModsFolderError(
             CODE_NO_PARENT,
             f"Parent folder missing: {path.parent}",
             user_hint="The parent folder does not exist.",
         )
     try:
-        path.mkdir()
+        # 0o700: the folder holds the user's own mods; with umask 002 a plain mkdir would
+        # make it group-writable.
+        path.mkdir(mode=0o700)
+    except PermissionError as exc:
+        raise _access_error(path, exc) from exc
     except OSError as exc:
         raise ModsFolderError(
             CODE_CREATE, f"Cannot create {path}: {exc}", user_hint="Folder cannot be created."
