@@ -654,77 +654,22 @@ def get_game_mods_folder(cfg):
 
 
 def clean_ue4ss_folders(cfg):
-    ue4ss_logic_dst = cfg.get("ue4ss_logic_mods_folder")
-    if ue4ss_logic_dst and os.path.isdir(ue4ss_logic_dst):
-        known_mods = list_mod_folders(cfg["mods_folder"])
-        for item in os.listdir(ue4ss_logic_dst):
-            if item in known_mods:
-                item_path = os.path.join(ue4ss_logic_dst, item)
-                try:
-                    shutil.rmtree(item_path)
-                except Exception as e:
-                    print(f"Error removing directory {item} from logic mods: {e}")
+    """Removes deployed UE4SS mod copies; all deletions go through core.game_cleanup (T-051)."""
+    from ..core import game_cleanup
 
-    # Clean UE4SS mods folder
-    ue4ss_dst = cfg.get("ue4ss_mods_folder")
-    if ue4ss_dst and os.path.isdir(ue4ss_dst):
-        # Get a list of all known mod folder names from the source mods folder
-        known_mod_folders = list_mod_folders(cfg["mods_folder"])
-        for item in os.listdir(ue4ss_dst):
-            # Only remove folders that are recognized as mods managed by the app
-            if item in known_mod_folders:
-                item_path = os.path.join(ue4ss_dst, item)
-                try:
-                    # Check if it's a UE4SS mod before removing
-                    mod_info = read_mod_info(os.path.join(cfg["mods_folder"], item))
-                    if mod_info.get("mod_type") == "ue4ss-script":
-                        # For UE4SS script mods, we must remove the entire folder to ensure
-                        # a clean re-installation on refresh, preventing orphaned files.
-                        if os.path.isdir(item_path):
-                            shutil.rmtree(item_path)
-                except Exception as e:
-                    print(f"Error disabling UE4SS mod {item}: {e}")
+    known = list_mod_folders(cfg["mods_folder"])
+    types = {m: read_mod_info(os.path.join(cfg["mods_folder"], m)).get("mod_type", "pak") for m in known}
+    game_cleanup.clean_ue4ss_mods(Path(cfg.get("game_root") or ""), known, types, ue4ss_override=cfg.get("ue4ss_mods_folder"))
 
 def remove_mod_from_game_folders(mod_name, cfg):
-
     """
     Explicitly removes a single mod's installed files from both pak and UE4SS directories.
-    This is used when a mod's type is changed to ensure no orphaned files are left.
+    Deletion is guarded by core.game_cleanup (game root, base folder and name checks).
     """
-    print(f"Performing targeted removal of '{mod_name}' from game folders...")
+    from ..core import game_cleanup
 
-    # Read the mod's info to determine its type for accurate removal.
     mod_info = read_mod_info(os.path.join(cfg["mods_folder"], mod_name))
-    mod_type = mod_info.get("mod_type", "pak")
-
-    # Remove from Pak mods folder (looks for prefixed folders like "0.MyMod")
-    if mod_type == "pak":
-        pak_dst = get_game_mods_folder(cfg)
-        if os.path.isdir(pak_dst):
-            # Regex to find the priority-prefixed folder for this specific mod
-            managed_folder_pattern = re.compile(r"^\d{3,}\." + re.escape(mod_name) + "$")
-            for item in os.listdir(pak_dst):
-                item_path = os.path.join(pak_dst, item)
-                if os.path.isdir(item_path) and managed_folder_pattern.match(item):
-                    try:
-                        print(f"Removing pak installation: {item_path}")
-                        shutil.rmtree(item_path)
-                    except Exception as e:
-                        print(f"Error removing directory {item_path}: {e}")
-
-    # Remove from UE4SS script mods folder
-    elif mod_type == "ue4ss-script":
-        ue4ss_script_path = os.path.join(cfg.get("ue4ss_mods_folder", ""), mod_name)
-        if os.path.isdir(ue4ss_script_path):
-            print(f"Removing UE4SS script installation: {ue4ss_script_path}")
-            shutil.rmtree(ue4ss_script_path)
-
-    # Remove from UE4SS logic mods folder
-    elif mod_type == "ue4ss-logic":
-        ue4ss_logic_path = os.path.join(cfg.get("ue4ss_logic_mods_folder", ""), mod_name)
-        if os.path.isdir(ue4ss_logic_path):
-            print(f"Removing UE4SS logic installation: {ue4ss_logic_path}")
-            shutil.rmtree(ue4ss_logic_path)
+    game_cleanup.remove_mod_from_game(Path(cfg.get("game_root") or ""), mod_name, mod_info.get("mod_type", "pak"), ue4ss_override=cfg.get("ue4ss_mods_folder"))
 
 def _detect_steam_kind(game_root):
     """Returns the SteamKind owning the given game folder, or None if unknown."""

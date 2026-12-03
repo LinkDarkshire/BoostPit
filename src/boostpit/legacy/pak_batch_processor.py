@@ -6,7 +6,7 @@ import shutil
 import re
 import threading 
 from PySide6.QtWidgets import QDialog, QVBoxLayout, QLabel, QProgressBar
-from PySide6.QtCore import Qt, Signal, QObject
+from PySide6.QtCore import Qt, Signal, QObject, Slot
 from ..core import pak_inspector as PakInspector
 from ..ui.dialogs.conflict import ConflictDialog
 
@@ -17,6 +17,18 @@ class BatchProcessSignals(QObject):
     finished = Signal(dict)  # results dictionary
     error = Signal(str)  # error message
     conflicts_found = Signal(dict) # conflicts dictionary
+
+class _ErrorRelay(QObject):
+    """Shows worker errors in the GUI thread (a real QObject receiver makes the queued hop safe)."""
+
+    def __init__(self, show):
+        super().__init__()
+        self._show = show
+
+    @Slot(str)
+    def on_error(self, message: str) -> None:
+        self._show(message)
+
 
 class BatchProgressDialog(QDialog):
     """Dialog to show batch processing progress."""
@@ -66,6 +78,11 @@ class PakBatchProcessor:
             mod_list: List of dictionaries containing mod info with format:
                      [{"name": str, "enabled": bool, "priority": int}, ...]
         """
+        from pathlib import Path
+        from ..core import game_cleanup
+        if game_cleanup.checked_game_root(Path(self.cfg.get("game_root") or "")) is None:
+            self._show_error(parent_window, "The game folder is not valid; nothing was changed.")
+            return
         dialog = BatchProgressDialog(parent_window, "Processing Mods")
 
         def worker():
@@ -76,7 +93,7 @@ class PakBatchProcessor:
                 pak_dst = self._get_pak_dst()
 
                 # --- Absolute Cleanup: Remove all managed pak mod folders before processing ---
-                self._clean_all_managed_folders(pak_dst)
+                self._prepare(pak_dst)
 
                 for i, mod in enumerate(mod_list):
                     if self._cancel_flag:
@@ -125,10 +142,13 @@ class PakBatchProcessor:
             ConflictDialog(parent_window, "Multiple Mods", conflicts).exec()
         self.signals.conflicts_found.connect(show_conflict_dialog)
         self.signals.error.connect(dialog.accept)
+        self._relay = _ErrorRelay(lambda msg: self._show_error(parent_window, msg))
+        self.signals.error.connect(self._relay.on_error, Qt.QueuedConnection)
 
         # Start worker thread
         self._cancel_flag = False
         thread = threading.Thread(target=worker, daemon=True)
+        self._thread = thread
         thread.start()
 
         # Show dialog and wait
@@ -166,8 +186,9 @@ class PakBatchProcessor:
 
         # Failsafe: Clean target directory if it exists to prevent orphaned files
         # from previous versions or failed cleanups.
-        if os.path.exists(target_path):
-            shutil.rmtree(target_path)
+        # (already removed by _remove_mod_folders above; nothing is deleted here any more)
+        if os.path.lexists(target_path):
+            raise RuntimeError(f"Target folder still exists: {target_path}")
 
         # Create target directory
         os.makedirs(target_path, exist_ok=True)
@@ -233,34 +254,41 @@ class PakBatchProcessor:
                 elif os.path.isfile(s_item):
                     shutil.copy2(s_item, d_item)
 
-    def _remove_mod_folders(self, pak_dst: str, mod_name: str) -> None:
-        """Remove all priority folders for a given mod."""
-        if not os.path.isdir(pak_dst):
-            return
+    def _prepare(self, pak_dst: str) -> None:
+        """Clean the managed folders; raise (before anything is copied) if that is refused."""
+        cleaned = self._clean_all_managed_folders(pak_dst)
+        if cleaned.failed:
+            # Never copy on top of folders that could not be removed (duplicates).
+            raise RuntimeError(
+                "Old mod folders could not be removed from the game folder "
+                f"({', '.join(cleaned.failed[:5])}). Nothing was installed."
+            )
 
-        # Pattern matches folders that start with digits followed by the mod name
-        pattern = re.compile(r"^\d+\." + re.escape(mod_name) + r"$")
-        
-        for item in os.listdir(pak_dst):
-            if pattern.match(item):
-                folder_path = os.path.join(pak_dst, item)
-                if os.path.isdir(folder_path):
-                    shutil.rmtree(folder_path, ignore_errors=True)
+    def _show_error(self, parent_window, message: str) -> None:
+        """Tell the user that the batch was stopped (Widgets UI) and log it."""
+        import logging
+        from PySide6.QtWidgets import QMessageBox
+        logging.getLogger(__name__).error("Mod processing stopped: %s", message)
+        QMessageBox.warning(parent_window, "Mods not applied", message)
 
-    def _clean_all_managed_folders(self, pak_dst: str) -> None:
+    def _remove_mod_folders(self, pak_dst: str, mod_name: str):
+        """Remove all priority folders for a given mod (guarded by core.game_cleanup)."""
+        from pathlib import Path
+        from ..core import game_cleanup
+        result = game_cleanup.remove_managed_pak_folders(Path(self.cfg.get("game_root") or ""), mod_name)
+        if result.failed:
+            raise RuntimeError(f"Old folders of {mod_name} could not be removed: {', '.join(result.failed)}")
+        return result
+
+    def _clean_all_managed_folders(self, pak_dst: str):
         """
-        Removes all app-managed mod folders from the game's mod directory.
-        This is the primary cleanup mechanism.
+        Removes all app-managed mod folders from the game's mod directory (guarded by
+        core.game_cleanup: valid absolute game root, folders only inside ~mods).
         """
+        from pathlib import Path
+        from ..core import game_cleanup
         self.signals.progress_text.emit("Cleaning game's mod directory...")
-        if not os.path.isdir(pak_dst):
-            return
-
-        managed_folder_pattern = re.compile(r"^\d{3,}\..+")
-        for item in os.listdir(pak_dst):
-            item_path = os.path.join(pak_dst, item)
-            if os.path.isdir(item_path) and managed_folder_pattern.match(item):
-                shutil.rmtree(item_path, ignore_errors=True)
+        return game_cleanup.remove_managed_pak_folders(Path(self.cfg.get("game_root") or ""))
 
     def _check_conflicts_for_mod(self, mod_name_to_check: str, all_mods_list: List[Dict]) -> Dict:
         """

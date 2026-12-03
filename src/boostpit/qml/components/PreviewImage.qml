@@ -8,7 +8,7 @@ import BoostPit.Bridge 1.0
 Item {
     id: root
 
-    // Image URL, e.g. image://preview/... ; empty shows the placeholder.
+    // Image URL image://preview/... ; empty or any other scheme shows the placeholder.
     property url source
     // Seed for the placeholder speed lines (folder name or item id).
     property string seed: ""
@@ -23,7 +23,10 @@ Item {
     // Asks the Previews store for the image; image://preview URLs resolve when the store has
     // the decoded image (ready signal), other URLs are used as they are.
     function refresh(): void {
-        const src = root.source.toString();
+        // Only image://preview/ sources are loaded; file:, http(s): and everything else
+        // would bypass the provider checks and shows the placeholder instead.
+        const raw = root.source.toString();
+        const src = raw.startsWith("image://preview/") ? raw : "";
         if (src === root.requested)
             return;
         if (root.requested !== "")

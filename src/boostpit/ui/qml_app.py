@@ -26,6 +26,7 @@ from PySide6.QtQuickControls2 import QQuickStyle
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication
 
+from boostpit.config import save_config
 from boostpit.constants import APP_ID, APP_NAME
 from boostpit.errors import UiLoadError
 from boostpit.gamebanana.api import GameBananaApi
@@ -35,6 +36,7 @@ from boostpit.paths import AppPaths
 from boostpit.ui.bridge.app import AppBridge
 from boostpit.ui.bridge.browser import BrowserController
 from boostpit.ui.bridge.dialogs import DialogsBridge
+from boostpit.ui.bridge.installed import Deployer, InstalledController, legacy_deployer
 from boostpit.ui.bridge.theme import ThemeBridge
 from boostpit.ui.first_run import FirstRunController, run_first_run
 from boostpit.ui.images.icon_provider import IconProvider, LogoProvider, logo_dir
@@ -71,6 +73,8 @@ class UiContext:
         launch_game (Callable[[], None] | None): Starts the game (may raise LaunchError).
         profile_source (Callable[[], tuple[list[str], str]] | None): Returns profile names and
             the active profile.
+        deployer (Deployer | None): Copies the enabled mods into the game folder on Apply;
+            None only saves the profile (tests never touch a game folder).
     """
 
     config: dict[str, Any]
@@ -80,6 +84,7 @@ class UiContext:
     browser: BrowserController | None = None
     launch_game: Callable[[], None] | None = None
     profile_source: Callable[[], tuple[list[str], str]] | None = None
+    deployer: Deployer | None = None
 
 
 def qml_dir() -> Path:
@@ -200,6 +205,7 @@ def _register_types() -> None:
         ("Dialogs", DialogsBridge),
         ("Browser", BrowserController),
         ("Previews", PreviewStore),
+        ("Installed", InstalledController),
         ("FirstRun", FirstRunController),
     ):
         qmlRegisterSingletonType(cls, MODULE_URI, 1, 0, name, _singleton_for(name))  # type: ignore[call-overload]
@@ -427,6 +433,16 @@ def create_engine(
     first_run = FirstRunController(
         ctx.paths, ctx.config, pool=ctx.pool, on_mods_folder_changed=preview_store.clear_local
     )
+    installed_ctl = InstalledController(
+        ctx.config,
+        mods_dir,
+        lambda: save_config(ctx.paths.config_file, ctx.config),
+        dialogs=dialogs,
+        app=app_bridge,
+        api=api,
+        pool=ctx.pool,
+        deployer=ctx.deployer,
+    )
     _INSTANCES[pointer] = {
         "Theme": theme,
         "App": app_bridge,
@@ -434,6 +450,7 @@ def create_engine(
         "Browser": browser,
         "Previews": preview_store,
         "FirstRun": first_run,
+        "Installed": installed_ctl,
     }
     factory = _BlockedFactory()
     engine.setNetworkAccessManagerFactory(factory)
@@ -459,6 +476,7 @@ def create_engine(
     )
     engine.cp_owns_browser = owns_browser  # type: ignore[attr-defined]
     engine.cp_first_run = first_run  # type: ignore[attr-defined]
+    engine.cp_installed = installed_ctl  # type: ignore[attr-defined]
     engine.destroyed.connect(partial(_INSTANCES.pop, pointer, None))
     engine.cp_pool = ctx.pool  # type: ignore[attr-defined]
 
@@ -550,6 +568,7 @@ def run(argv: list[str] | None = None) -> int:
         paths=paths,
         client=client,
         launch_game=lambda: launch_game(None),
+        deployer=legacy_deployer,
     )
     try:
         engine = create_engine(app, ctx)
