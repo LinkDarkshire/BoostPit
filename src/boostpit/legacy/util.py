@@ -1065,6 +1065,9 @@ def enable_mods_from_priority(priority_list, enabled_mods_dict, cfg, root_window
     """
     Iterates through the master priority list and enables mods that are marked as enabled,
     assigning them a priority based on their position in the list.
+
+    Returns the result of the pak batch ({"successful", "failed", "error"}), or None if there
+    were no pak mods to process.
     """
     from .pak_batch_processor import PakBatchProcessor
 
@@ -1094,7 +1097,8 @@ def enable_mods_from_priority(priority_list, enabled_mods_dict, cfg, root_window
     if pak_mods_to_process:
         batch_processor = PakBatchProcessor(cfg, profile_data)
         # This call will block until the batch processing (including any dialogs) is complete
-        batch_processor.process_mods_batch(root_window, pak_mods_to_process)
+        return batch_processor.process_mods_batch(root_window, pak_mods_to_process)
+    return None
 
 def extract_archive(archive_path, dest_path, progress_signal=None, clean_destination=True, finished_signal=None):
     """

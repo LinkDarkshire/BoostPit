@@ -48,6 +48,24 @@ class BatchProgressDialog(QDialog):
         
         # Prevent closing with X button
         self.setWindowFlags(self.windowFlags() & ~Qt.WindowCloseButtonHint)
+        self._done = False
+
+    def accept(self) -> None:
+        """Close the dialog when the worker has finished (the only way to close it)."""
+        self._done = True
+        super().accept()
+
+    def reject(self) -> None:
+        """Ignore Esc and other close requests while the worker is still running."""
+        if self._done:
+            super().reject()
+
+    def closeEvent(self, event) -> None:  # noqa: N802
+        """Refuse window-manager close requests while the worker is still running."""
+        if self._done:
+            super().closeEvent(event)
+        else:
+            event.ignore()
     
     def update_progress(self, value: int):
         """Update progress bar value."""
@@ -69,20 +87,29 @@ class PakBatchProcessor:
         """Cancel the current batch operation."""
         self._cancel_flag = True
 
-    def process_mods_batch(self, parent_window, mod_list: List[Dict]) -> None:
+    def process_mods_batch(self, parent_window, mod_list: List[Dict]) -> Dict:
         """
         Process a batch of mods asynchronously with progress updates.
-        
+
         Args:
-            parent_window: Parent window for the progress dialog
+            parent_window: Parent window for the progress dialog. If it is None (QML UI) no
+                message box is shown; the caller reports the returned error itself.
             mod_list: List of dictionaries containing mod info with format:
                      [{"name": str, "enabled": bool, "priority": int}, ...]
+
+        Returns:
+            dict: {"successful": [names], "failed": [{"name", "error"}], "error": str | None}.
+                "error" is set if the batch was stopped or could not start; "failed" lists mods
+                that could not be deployed.
         """
         from pathlib import Path
         from ..core import game_cleanup
         if game_cleanup.checked_game_root(Path(self.cfg.get("game_root") or "")) is None:
-            self._show_error(parent_window, "The game folder is not valid; nothing was changed.")
-            return
+            message = "The game folder is not valid; nothing was changed."
+            if parent_window is not None:
+                self._show_error(parent_window, message)
+            return {"successful": [], "failed": [], "error": message}
+        outcome: Dict = {"successful": [], "failed": [], "error": None}
         dialog = BatchProgressDialog(parent_window, "Processing Mods")
 
         def worker():
@@ -127,10 +154,13 @@ class PakBatchProcessor:
                     self.signals.conflicts_found.emit({k: list(v) for k, v in all_conflicts.items()})
                 self.signals.progress.emit(100)
                 self.signals.progress_text.emit("Operation complete")
+                outcome["successful"] = results["successful"]
+                outcome["failed"] = results["failed"]
                 self.signals.finished.emit(results)
 
             except Exception as e:
-                self.signals.error.emit(str(e))
+                outcome["error"] = str(e) or e.__class__.__name__
+                self.signals.error.emit(outcome["error"])
 
         # Connect signals
         self.signals.progress.connect(dialog.update_progress)
@@ -142,8 +172,9 @@ class PakBatchProcessor:
             ConflictDialog(parent_window, "Multiple Mods", conflicts).exec()
         self.signals.conflicts_found.connect(show_conflict_dialog)
         self.signals.error.connect(dialog.accept)
-        self._relay = _ErrorRelay(lambda msg: self._show_error(parent_window, msg))
-        self.signals.error.connect(self._relay.on_error, Qt.QueuedConnection)
+        if parent_window is not None:
+            self._relay = _ErrorRelay(lambda msg: self._show_error(parent_window, msg))
+            self.signals.error.connect(self._relay.on_error, Qt.QueuedConnection)
 
         # Start worker thread
         self._cancel_flag = False
@@ -153,6 +184,18 @@ class PakBatchProcessor:
 
         # Show dialog and wait
         dialog.exec()
+        thread.join(timeout=5)
+        if thread.is_alive() and outcome["error"] is None:
+            # Never report success while the worker still writes into ~mods.
+            self._cancel_flag = True
+            outcome["error"] = "Processing did not finish; the mods folder of the game may be incomplete."
+            if parent_window is not None:
+                self._show_error(parent_window, outcome["error"])
+        outcome = dict(outcome)
+        if parent_window is not None and outcome["failed"]:
+            names = ", ".join(str(f["name"]) for f in outcome["failed"][:5])
+            self._show_error(parent_window, f"Some mods could not be applied: {names}")
+        return outcome
 
     def _get_pak_dst(self) -> str:
         """Get the destination path for pak files."""

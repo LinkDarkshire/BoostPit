@@ -13,12 +13,16 @@ import os
 import re
 import shutil
 import stat
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import Final
 
 from boostpit.core.game import GameTargets, game_targets, validate_game_dir
+
+# Deliberate internal import: the protected-location rules live only in mods_folder (which must
+# stay unchanged here); duplicating them would let the two copies drift apart.
+from boostpit.core.mods_folder import _linux_blocked, _system_name, _windows_blocked
 from boostpit.errors import InvalidGameFolderError
 
 _LOG = logging.getLogger(__name__)
@@ -92,13 +96,54 @@ _MISSING: Final = "missing"
 _REFUSED: Final = "refused"
 
 
+def _outside_base_blocked(
+    resolved: PurePath,
+    *,
+    home: PurePath | None = None,
+    system: str | None = None,
+    env: Mapping[str, str] | None = None,
+) -> bool:
+    """
+    Function: _outside_base_blocked
+    Description: Applies the minimum rules of core.mods_folder to a resolved base folder that
+        lies outside the game folder: no UNC/device paths, no drive or filesystem root, not
+        the home folder or one of its parents and no protected system location.
+
+    Args:
+        resolved (PurePath): The resolved base folder.
+        home (PurePath | None): Home folder; None uses Path.home().
+        system (str | None): "windows" or "linux"; None uses this system.
+        env (Mapping[str, str] | None): Environment; None uses os.environ.
+
+    Returns:
+        bool: True if deleting inside this base must be refused.
+    """
+    name = _system_name(system)
+    environ = env if env is not None else os.environ
+    if name == "windows" and str(resolved).startswith(("\\\\", "//")):
+        return True
+    if resolved.parent == resolved:
+        return True
+    if home is None:
+        try:
+            home = Path.home().resolve()
+        except (OSError, RuntimeError):
+            home = None
+    if home is not None and (resolved == home or home.is_relative_to(resolved)):
+        return True
+    if name == "windows":
+        return _windows_blocked(PureWindowsPath(str(resolved)), environ)
+    return _linux_blocked(resolved)
+
+
 def _base_allowed(root: Path, base: Path) -> Path | None:
     """
     Function: _base_allowed
     Description: Resolves a base folder once and decides whether deleting inside it is allowed.
         A base that is a symlink or junction (mods on another disk) is supported if it
         resolves to a real directory; a target outside the game folder must, on POSIX, be
-        owned by the current user and not be world-writable.
+        owned by the current user, not be world-writable and pass the minimum rules of
+        core.mods_folder (see _outside_base_blocked).
 
     Args:
         root (Path): Resolved game root.
@@ -114,6 +159,9 @@ def _base_allowed(root: Path, base: Path) -> Path | None:
             return None
         if resolved.is_relative_to(root) and not base.is_symlink():
             return resolved
+        if _outside_base_blocked(resolved):
+            _LOG.error("Refusing to clean %s: protected or too broad location", resolved)
+            return None
         info = resolved.stat()
         if hasattr(os, "getuid") and (info.st_uid != os.getuid() or info.st_mode & stat.S_IWOTH):
             _LOG.error("Refusing to clean %s: not owned by the user or world-writable", resolved)
@@ -332,6 +380,33 @@ def remove_mod_from_game(
 ) -> int:
     """
     Function: remove_mod_from_game
+    Description: Like remove_mod_result, but returns only the number of removed directories.
+
+    Args:
+        game_root (Path): Game installation folder.
+        mod_name (str): Folder name of the mod in the mods folder.
+        mod_type (str): "pak", "ue4ss-script" or "ue4ss-logic".
+        rmtree (RmTree): Deletion function; tests replace it to count calls.
+        ue4ss_override (str | None): cfg["ue4ss_mods_folder"].
+
+    Returns:
+        int: Number of directories removed (0 if anything looked unsafe).
+    """
+    return remove_mod_result(
+        game_root, mod_name, mod_type, rmtree=rmtree, ue4ss_override=ue4ss_override
+    ).removed
+
+
+def remove_mod_result(
+    game_root: Path,
+    mod_name: str,
+    mod_type: str,
+    *,
+    rmtree: RmTree = _default_rmtree,
+    ue4ss_override: str | None = None,
+) -> CleanResult:
+    """
+    Function: remove_mod_result
     Description: Removes the deployed files of one mod from the game folder: the
         priority-prefixed folder of a pak mod (``007.<name>``) or the folder of a UE4SS mod.
 
@@ -344,27 +419,36 @@ def remove_mod_from_game(
             the game folder.
 
     Returns:
-        int: Number of directories removed (0 if anything looked unsafe).
+        CleanResult: Removed count and the refused or failed entries (an unsafe name, root,
+            type or base yields one failed entry and nothing is deleted).
     """
     if not is_plain_name(mod_name):
         _LOG.error("Refusing to remove a mod with an unsafe name: %r", mod_name)
-        return 0
+        return CleanResult(0, (mod_name,))
     root = checked_game_root(game_root)
     if root is None:
-        return 0
+        return CleanResult(0, ("<game folder>",))
     base = _base_for(game_targets(root), mod_type)
     if base is None:
         _LOG.error("Unknown mod type %r, nothing removed", mod_type)
-        return 0
+        return CleanResult(0, (mod_type,))
     if mod_type == "pak":
         return _remove_pak_entries(
             root, base, re.compile(_PAK_PREFIX + re.escape(mod_name) + "$"), rmtree
-        ).removed
-    count = 1 if _safe_remove(root, base, base / mod_name, rmtree=rmtree) else 0
+        )
+    bases = [base]
     extra = _extra_script_base(root, ue4ss_override) if mod_type == "ue4ss-script" else None
     if extra is not None and extra != base.resolve():
-        count += 1 if _safe_remove(root, extra, extra / mod_name, rmtree=rmtree) else 0
-    return count
+        bases.append(extra)
+    removed = 0
+    failed: list[str] = []
+    for each in bases:
+        outcome = _remove_entry(root, each, each / mod_name, rmtree=rmtree)
+        if outcome == _REMOVED:
+            removed += 1
+        elif outcome == _REFUSED:
+            failed.append(str(each / mod_name))
+    return CleanResult(removed, tuple(failed))
 
 
 def clean_ue4ss_mods(

@@ -1564,7 +1564,8 @@ class InstalledController(QObject):
     def _delete_confirmed(self, folder: str, mod_type: str, confirmed: bool) -> None:
         """
         Function: InstalledController._delete_confirmed
-        Description: Performs the deletion after the user confirmed it.
+        Description: Performs the deletion after the user confirmed it. If the cleanup in the game
+            folder is refused, asks again (Delete anyway / Cancel) before the mod is deleted.
 
         Args:
             folder (str): Mod folder name.
@@ -1579,7 +1580,39 @@ class InstalledController(QObject):
             return
         game_root = self._config.get("game_root")
         if isinstance(game_root, str) and game_root:
-            game_cleanup.remove_mod_from_game(Path(game_root), folder, mod_type)
+            cleaned = game_cleanup.remove_mod_result(Path(game_root), folder, mod_type)
+            if cleaned.failed:
+                leftover = ", ".join(cleaned.failed)
+                _LOG.error("Cleaning %s in the game folder failed: %s", folder, leftover)
+                if self._dialogs is not None:
+                    anyway = _tr("Delete anyway")
+                    self._dialogs.ask(
+                        _tr("Game folder not cleaned"),
+                        _tr(
+                            "The files of '%1' in the game folder could not be removed. "
+                            "Delete the mod anyway?"
+                        ).replace("%1", folder),
+                        [anyway, _tr("Cancel")],
+                        lambda answer: self._delete_mod_folder(root, folder, answer == anyway),
+                    )
+                    return
+        self._delete_mod_folder(root, folder, True)
+
+    def _delete_mod_folder(self, root: Path, folder: str, go: bool) -> None:
+        """
+        Function: InstalledController._delete_mod_folder
+        Description: Deletes the mod from the mods folder and from the profile.
+
+        Args:
+            root (Path): The mods folder.
+            folder (str): Mod folder name.
+            go (bool): False cancels (the user declined after a refused game cleanup).
+
+        Returns:
+            None
+        """
+        if not go:
+            return
         try:
             installed.delete_mod_folder(root, folder)
         except BoostPitError as exc:
@@ -1694,6 +1727,9 @@ def legacy_deployer(cfg: dict[str, Any], order: list[str], enabled: dict[str, bo
 
     Returns:
         None
+
+    Raises:
+        InstallError: If the game folder is invalid, the batch was stopped or mods failed.
     """
     from boostpit.legacy import util
 
@@ -1706,7 +1742,22 @@ def legacy_deployer(cfg: dict[str, Any], order: list[str], enabled: dict[str, bo
         )
     profile = installed.active_profile(cfg)
     util.clean_ue4ss_folders(cfg)  # type: ignore[no-untyped-call]
-    util.enable_mods_from_priority(order, enabled, cfg, None, profile)  # type: ignore[no-untyped-call]
+    result = util.enable_mods_from_priority(order, enabled, cfg, None, profile)  # type: ignore[no-untyped-call]
+    if not result:
+        return
+    if result.get("error"):
+        raise InstallError(
+            f"Deployment stopped: {result['error']}",
+            user_hint="The mods were not applied. See the log for details.",
+        )
+    failed = result.get("failed") or []
+    if failed:
+        names = ", ".join(str(f.get("name")) for f in failed[:5])
+        details = "; ".join(f"{f.get('name')}: {f.get('error')}" for f in failed)
+        raise InstallError(
+            f"Deployment failed for: {details}",
+            user_hint=f"These mods could not be applied: {names}. See the log for details.",
+        )
 
 
 __all__ = [
