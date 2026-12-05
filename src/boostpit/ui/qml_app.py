@@ -14,12 +14,11 @@ from typing import Any, Final
 import shiboken6
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QSize, Qt, QThreadPool, QUrl
 from PySide6.QtGui import QGuiApplication, QIcon, QPainter, QPixmap, QWindow
-from PySide6.QtNetwork import QNetworkAccessManager, QNetworkReply, QNetworkRequest
+from PySide6.QtNetwork import QNetworkProxy
 from PySide6.QtQml import (
     QQmlApplicationEngine,
     QQmlEngine,
     QQmlError,
-    QQmlNetworkAccessManagerFactory,
     qmlRegisterSingletonType,
 )
 from PySide6.QtQuickControls2 import QQuickStyle
@@ -50,6 +49,8 @@ ORGANIZATION_NAME: Final = "LinkDarkshire"
 COMPACT_MAX_W: Final = 1280
 COMPACT_MAX_H: Final = 800
 UI_ENV: Final = "BOOSTPIT_UI"
+_BLOCK_PROXY_HOST: Final = "127.0.0.1"
+_BLOCK_PROXY_PORT: Final = 1
 
 _REGISTERED = False
 _FONTS_LOADED = False
@@ -101,54 +102,27 @@ def qml_dir() -> Path:
     return Path(__file__).resolve().parents[1] / "qml"
 
 
-class _BlockedAccessManager(QNetworkAccessManager):
+def _block_engine_network() -> None:
     """
-    Class: _BlockedAccessManager
-    Description: Network access manager of the QML engine that fails every request; all
-        network traffic runs through the Python client (rate limit, host check, cache).
+    Function: _block_engine_network
+    Description: Makes the Qt network stack of the QML engine unusable for remote hosts
+        without running any Python code in Qt-owned threads. A Python
+        QQmlNetworkAccessManagerFactory or createRequest override runs in the
+        QQuickPixmapReader thread (T-108, same error class as T-101) and must not be used.
+        Instead a process-wide proxy to a closed local port makes every Qt request to a
+        non-loopback host fail with "Connection to proxy refused". Loopback targets are
+        exempt from proxies in Qt; for them the QML sources themselves are the guard
+        (only image:// sources, plain text only; enforced by the QML rule tests).
+
+    Args:
+        None
+
+    Returns:
+        None
     """
-
-    def createRequest(  # type: ignore[no-untyped-def]  # noqa: N802 - Qt override
-        self,
-        op,
-        request,
-        outgoingData=None,  # noqa: ANN001, N803
-    ) -> QNetworkReply:
-        """
-        Function: _BlockedAccessManager.createRequest
-        Description: Replaces the request by one with an unknown scheme so that it ends with
-            a protocol error and no socket is opened.
-
-        Args:
-            op (QNetworkAccessManager.Operation): Requested operation.
-            request (QNetworkRequest): Original request (only logged).
-            outgoingData (QIODevice | None): Ignored.
-
-        Returns:
-            QNetworkReply: A reply that fails immediately.
-        """
-        _LOG.warning("Blocked QML network request to %s", request.url().host())
-        return super().createRequest(op, QNetworkRequest(QUrl("blocked://engine-network")), None)
-
-
-class _BlockedFactory(QQmlNetworkAccessManagerFactory):
-    """
-    Class: _BlockedFactory
-    Description: Factory that hands out _BlockedAccessManager instances.
-    """
-
-    def create(self, parent: QObject) -> QNetworkAccessManager:
-        """
-        Function: _BlockedFactory.create
-        Description: Creates the blocking manager.
-
-        Args:
-            parent (QObject): Qt parent.
-
-        Returns:
-            QNetworkAccessManager: A manager that rejects all requests.
-        """
-        return _BlockedAccessManager(parent)
+    QNetworkProxy.setApplicationProxy(
+        QNetworkProxy(QNetworkProxy.ProxyType.Socks5Proxy, _BLOCK_PROXY_HOST, _BLOCK_PROXY_PORT)
+    )
 
 
 def _singleton_for(name: str) -> Callable[[QQmlEngine], QObject]:
@@ -452,8 +426,7 @@ def create_engine(
         "FirstRun": first_run,
         "Installed": installed_ctl,
     }
-    factory = _BlockedFactory()
-    engine.setNetworkAccessManagerFactory(factory)
+    _block_engine_network()
     engine.addImportPath(str(root))
     icon_provider = IconProvider()
     logo_provider = LogoProvider()
@@ -468,7 +441,7 @@ def create_engine(
         app_bridge,
         dialogs,
         browser,
-        factory,
+        None,  # slot 4 (former network factory) kept so the indices of cp_refs stay stable
         icon_provider,
         logo_provider,
         preview_store,
