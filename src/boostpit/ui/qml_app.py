@@ -113,6 +113,10 @@ def _block_engine_network() -> None:
         non-loopback host fail with "Connection to proxy refused". Loopback targets are
         exempt from proxies in Qt; for them the QML sources themselves are the guard
         (only image:// sources, plain text only; enforced by the QML rule tests).
+        The proxy applies process-wide and permanently. Future Qt network paths
+        (QNetworkAccessManager, QWebSocket, QTcpSocket) must explicitly call
+        setProxy(QNetworkProxy.NoProxy) on their own object, otherwise they would fail
+        here with "Connection to proxy refused".
 
     Args:
         None
