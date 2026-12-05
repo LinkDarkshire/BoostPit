@@ -9,7 +9,7 @@ Description: Downloads fonts and license texts from fixed official https
 
 Usage:
     python packaging/fetch_third_party.py --platform linux|windows
-    CROSSPATCH_THIRD_PARTY_CACHE=/path/to/cache  # offline build, no network
+    BOOSTPIT_THIRD_PARTY_CACHE=/path/to/cache  # offline build, no network
 
 Cache layout (offline): <cache>/<sha256-of-download> for each lock entry.
 Without the variable, downloads are kept in build/third_party_cache.
@@ -32,7 +32,7 @@ from typing import Any, BinaryIO
 
 ROOT = Path(__file__).resolve().parent.parent
 LOCK_FILE = Path(__file__).resolve().parent / "third_party.lock.json"
-CACHE_ENV = "CROSSPATCH_THIRD_PARTY_CACHE"
+CACHE_ENV = "BOOSTPIT_THIRD_PARTY_CACHE"
 DEFAULT_CACHE = ROOT / "build" / "third_party_cache"
 ALLOWED_HOSTS = frozenset(
     {"github.com", "raw.githubusercontent.com", "fonts.google.com", "www.rarlab.com"}
@@ -139,7 +139,7 @@ def _open(url: str) -> BinaryIO:
         raise FetchError(f"Only https is allowed: {url}")
     opener = urllib.request.build_opener(_HttpsOnlyRedirect)
     request = urllib.request.Request(  # noqa: S310 (scheme checked above)
-        url, headers={"User-Agent": "crosspatch-build"}
+        url, headers={"User-Agent": "boostpit-build"}
     )
     response: BinaryIO = opener.open(request, timeout=TIMEOUT)
     return response
@@ -191,7 +191,7 @@ def _source_file(entry: dict[str, Any], cache_dir: Path | None) -> Path:
 
     Args:
         entry (dict[str, Any]): Lock entry.
-        cache_dir (Path | None): Offline cache (CROSSPATCH_THIRD_PARTY_CACHE) or None.
+        cache_dir (Path | None): Offline cache (BOOSTPIT_THIRD_PARTY_CACHE) or None.
 
     Returns:
         Path: Verified file.

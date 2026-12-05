@@ -1,5 +1,5 @@
 """
-Renders the CrossPatch app icons (PNG set and Windows ICO) from the logo SVGs.
+Renders the BoostPit app icons (PNG set and Windows ICO) from the logo SVGs.
 
 Uses only PySide6/QtSvg (offscreen, no display needed). Usage:
 
@@ -16,20 +16,33 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice  # noqa: E402
-from PySide6.QtGui import QGuiApplication, QImage, QPainter  # noqa: E402
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, Qt  # noqa: E402
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QImageWriter, QPainter  # noqa: E402
 from PySide6.QtSvg import QSvgRenderer  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-ASSETS = ROOT / "src" / "crosspatch" / "assets"
+sys.path.insert(0, str(ROOT / "src"))  # APP_ID without installing the package
+
+from boostpit.constants import APP_ID  # noqa: E402
+
+ASSETS = ROOT / "src" / "boostpit" / "assets"
 LOGO_DIR = ASSETS / "logo"
-MARK_SVG = LOGO_DIR / "crosspatch-mark.svg"
-MARK_SMALL_SVG = LOGO_DIR / "crosspatch-mark-small.svg"
+MARK_SVG = LOGO_DIR / "boostpit-mark.svg"
+MARK_SMALL_SVG = LOGO_DIR / "boostpit-mark-small.svg"
+WORDMARK_SVG = LOGO_DIR / "boostpit-wordmark.svg"
+LOGO_SVG = LOGO_DIR / "boostpit-logo.svg"
+WORDMARK_HEIGHTS = (64, 96, 128)  # roughly 100 %, 150 % and 200 % of a 64 px header logo
 # Generated rasters are build outputs: written to build/, never committed (ADR-030).
 ICON_DIR = ROOT / "build" / "icons" / "hicolor"
+UI_ICON_DIR = ASSETS / "icons"
+SHEET_PATH = ROOT / "build" / "icons" / "icons-contact-sheet.png"
+SHEET_FG = "#EEF2FF"  # text_primary
+SHEET_BG = "#111827"  # bg_surface
+SHEET_COLUMNS = 8
+SHEET_ICON = 24
 PNG_SIZES = (16, 24, 32, 48, 64, 128, 256, 512)
 ICO_SIZES = (16, 24, 32, 48, 64, 128, 256)
-SMALL_MAX = 24  # sizes up to this use the simplified mark without speed lines
+SMALL_MAX = 24  # sizes up to this use the simplified mark (6 gear teeth, no speed chevrons)
 
 
 def render_svg(svg: Path, width: int, height: int) -> QImage:
@@ -76,6 +89,36 @@ def render_mark(size: int) -> QImage:
     return render_svg(svg, size, size)
 
 
+def render_wordmarks(out_dir: Path = ROOT / "build" / "icons") -> list[Path]:
+    """
+    Function: render_wordmarks
+    Description: Renders the BoostPit wordmark and the combined logo as PNG previews
+        at three heights (100/150/200 percent) into the build directory.
+
+    Args:
+        out_dir (Path): Directory receiving boostpit-<name>-<height>.png files.
+
+    Returns:
+        list[Path]: All written files.
+
+    Raises:
+        ValueError: If one of the SVGs is invalid.
+        OSError: If a PNG cannot be encoded or written.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    written: list[Path] = []
+    for name, svg in (("wordmark", WORDMARK_SVG), ("logo", LOGO_SVG)):
+        probe = QSvgRenderer(str(svg))
+        if not probe.isValid():
+            raise ValueError(f"invalid SVG: {svg}")
+        ratio = probe.defaultSize().width() / probe.defaultSize().height()
+        for height in WORDMARK_HEIGHTS:
+            target = out_dir / f"boostpit-{name}-{height}.png"
+            target.write_bytes(image_to_png_bytes(render_svg(svg, round(height * ratio), height)))
+            written.append(target)
+    return written
+
+
 def image_to_png_bytes(image: QImage) -> bytes:
     """
     Function: image_to_png_bytes
@@ -93,7 +136,7 @@ def image_to_png_bytes(image: QImage) -> bytes:
     data = QByteArray()
     buffer = QBuffer(data)
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    ok = image.save(buffer, "PNG")
+    ok = QImageWriter(buffer, QByteArray(b"PNG")).write(image)
     buffer.close()
     if not ok:
         raise OSError("PNG encoding failed")
@@ -144,8 +187,8 @@ def render_all(
 
     Args:
         icon_dir (Path): Root of the hicolor tree for the PNG set.
-        assets_dir (Path): Directory receiving crosspatch.ico.
-        logo_dir (Path): Directory receiving crosspatch-256.png.
+        assets_dir (Path): Directory receiving boostpit.ico.
+        logo_dir (Path): Directory receiving boostpit-256.png.
 
     Returns:
         list[Path]: All written files.
@@ -155,19 +198,64 @@ def render_all(
     for size in sorted(set(PNG_SIZES) | set(ICO_SIZES)):
         pngs[size] = image_to_png_bytes(render_mark(size))
     for size in PNG_SIZES:
-        target = icon_dir / f"{size}x{size}" / "apps" / "crosspatch.png"
+        target = icon_dir / f"{size}x{size}" / "apps" / f"{APP_ID}.png"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(pngs[size])
         written.append(target)
-    window_icon = logo_dir / "crosspatch-256.png"
+    window_icon = logo_dir / "boostpit-256.png"
     window_icon.parent.mkdir(parents=True, exist_ok=True)
     window_icon.write_bytes(pngs[256])
     written.append(window_icon)
-    ico = assets_dir / "crosspatch.ico"
+    ico = assets_dir / "boostpit.ico"
     ico.parent.mkdir(parents=True, exist_ok=True)
     ico.write_bytes(build_ico({s: pngs[s] for s in ICO_SIZES}))
     written.append(ico)
     return written
+
+
+def render_contact_sheet(icon_dir: Path = UI_ICON_DIR, target: Path = SHEET_PATH) -> Path:
+    """
+    Function: render_contact_sheet
+    Description: Renders all UI icons at 24 px (text_primary on bg_surface) with
+        their names into one PNG for visual review.
+
+    Args:
+        icon_dir (Path): Directory containing the icon SVGs.
+        target (Path): Output PNG path.
+
+    Returns:
+        Path: The written PNG path.
+
+    Raises:
+        ValueError: If the directory holds no SVG or an SVG is invalid.
+        OSError: If the PNG cannot be encoded or written.
+    """
+    svgs = sorted(icon_dir.glob("*.svg"))
+    if not svgs:
+        raise ValueError(f"no icons in {icon_dir}")
+    cell_w, cell_h = 132, 52
+    rows = -(-len(svgs) // SHEET_COLUMNS)
+    sheet = QImage(cell_w * SHEET_COLUMNS, cell_h * rows, QImage.Format.Format_ARGB32)
+    sheet.fill(QColor(SHEET_BG))
+    painter = QPainter(sheet)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setPen(QColor(SHEET_FG))
+    for index, svg in enumerate(svgs):
+        x = (index % SHEET_COLUMNS) * cell_w
+        y = (index // SHEET_COLUMNS) * cell_h
+        recolored = svg.read_text(encoding="utf-8").replace("currentColor", SHEET_FG)
+        renderer = QSvgRenderer(recolored.encode("utf-8"))
+        if not renderer.isValid():
+            raise ValueError(f"invalid SVG: {svg}")
+        renderer.render(
+            painter,
+            QRectF(x + (cell_w - SHEET_ICON) / 2, y + 6, SHEET_ICON, SHEET_ICON),
+        )
+        painter.drawText(QRectF(x, y + 32, cell_w, 16), int(Qt.AlignmentFlag.AlignCenter), svg.stem)
+    painter.end()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(image_to_png_bytes(sheet))
+    return target
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -181,9 +269,19 @@ def main(argv: list[str] | None = None) -> int:
     Returns:
         int: Process exit code (0 on success).
     """
-    argparse.ArgumentParser(description="Render CrossPatch icons from SVG.").parse_args(argv)
+    parser = argparse.ArgumentParser(description="Render BoostPit icons from SVG.")
+    parser.add_argument(
+        "--contact-sheet",
+        type=Path,
+        default=None,
+        help="only write the UI icon contact sheet to this PNG path",
+    )
+    args = parser.parse_args(argv)
     _app = QGuiApplication.instance() or QGuiApplication(sys.argv[:1])
-    for path in render_all():
+    if args.contact_sheet is not None:
+        print(render_contact_sheet(target=args.contact_sheet))
+        return 0
+    for path in [*render_all(), *render_wordmarks()]:
         print(path.relative_to(ROOT))
     return 0
 

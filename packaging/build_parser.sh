@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build_parser.sh - publish the CrossPatchParser (.NET 8, CUE4Parse).
+# build_parser.sh - publish the BoostPitParser (.NET 8, CUE4Parse).
 #
 # Usage:
 #   packaging/build_parser.sh [self-contained|framework] [rid] [outdir]
@@ -7,7 +7,7 @@
 #   packaging/build_parser.sh self-contained linux-x64
 #   packaging/build_parser.sh framework
 #
-# Default output: tools/CrossPatchParser/bin/Release/net8.0/publish (not in Git).
+# Default output: tools/BoostPitParser/bin/Release/net8.0/publish (not in Git).
 # Windows (win-x64) is NOT built or tested by this project; see docs/BUILD.md.
 # Needs the .NET 8 SDK (user-local install via dotnet-install.sh is fine).
 
@@ -17,8 +17,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 MODE=${1:-self-contained}
 RID=${2:-linux-x64}
 CONFIG=Release
-PROJECT="tools/CrossPatchParser/CrossPatchParser.csproj"
-OUTDIR=${3:-"tools/CrossPatchParser/bin/Release/net8.0/publish"}
+PROJECT="tools/BoostPitParser/BoostPitParser.csproj"
+OUTDIR=${3:-"tools/BoostPitParser/bin/Release/net8.0/publish"}
 
 export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
 [ -x "$HOME/.dotnet/dotnet" ] && PATH="$HOME/.dotnet:$PATH"

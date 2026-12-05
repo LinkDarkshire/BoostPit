@@ -190,10 +190,10 @@ mods/
 # Release/check tooling
 .venv-check/
 
-# .NET build output (CrossPatchParser)
-tools/CrossPatchParser/bin/
-tools/CrossPatchParser/obj/
-/tools/CrossPatchParser.Tests/
+# .NET build output (BoostPitParser)
+tools/BoostPitParser/bin/
+tools/BoostPitParser/obj/
+/tools/BoostPitParser.Tests/
 
 # Local-only: not needed to build CrossPatch (kept out of the repository)
 /tests/
@@ -203,10 +203,13 @@ tools/CrossPatchParser/obj/
 /CLAUDE.md
 /kanban/
 # Third-party binaries you can obtain yourself (e.g. UnRAR from rarlab.com)
-/src/crosspatch/assets/UnRAR.exe
+/src/boostpit/assets/UnRAR.exe
 /tools/spikes/
 
 # Third-party artifacts fetched at build time (ADR-030, T-061)
-/src/crosspatch/assets/fonts/
+/src/boostpit/assets/fonts/
 /build/
 .part-*
+
+# Local test data (credentials, sample mods) - never commit
+/testdaten/
