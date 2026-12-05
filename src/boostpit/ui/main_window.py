@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QDialog, QTableWidget, QTableWidgetItem, QGridLayout,
     QMessageBox, QFileDialog, QInputDialog
 )
+from boostpit.platform.qt_args import qt_argv
 from PySide6.QtGui import QIcon, QAction, QFont, QDrag, QPixmap, QPainter, QColor, QDesktopServices, QImage, QDropEvent, QShortcut, QKeySequence, QMouseEvent
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtCore import Qt, QMimeData, QPoint, Signal, QObject, QUrl, QSize, QThread, QTimer, QRunnable, QThreadPool, QEvent
@@ -1648,7 +1649,7 @@ class BoostPitWindow(QMainWindow):
 
 if __name__ == '__main__':
     # This is for testing purposes
-    app = QApplication(sys.argv)
+    app = QApplication(qt_argv(sys.argv))
     # You would need to provide some sample item_data here to run this directly
     window = BoostPitWindow()
     window.show()

@@ -3,6 +3,7 @@ from PySide6.QtWidgets import (
     QApplication, QDialog, QVBoxLayout, QFormLayout, QLineEdit,
     QComboBox, QDialogButtonBox, QLabel
 )
+from boostpit.platform.qt_args import qt_argv
 
 class EditModWindow(QDialog):
     def __init__(self, parent, display_name, data):
@@ -61,7 +62,7 @@ class EditModWindow(QDialog):
 
 if __name__ == '__main__':
     # Example usage for testing
-    app = QApplication(sys.argv)
+    app = QApplication(qt_argv(sys.argv))
     sample_data = {
         "name": "My Awesome Mod",
         "version": "1.2.3",

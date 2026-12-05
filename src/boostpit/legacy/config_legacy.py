@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 if platform.system() == "Windows": import winreg
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from boostpit.platform.qt_args import qt_argv
 
 from .. import config as _config
 from ..errors import ConfigError
@@ -34,7 +35,7 @@ def default_mods_folder():
         return path
 
     # Ensure a QApplication instance exists
-    app = QApplication.instance() or QApplication(sys.argv)
+    app = QApplication.instance() or QApplication(qt_argv(sys.argv))
 
     QMessageBox.information(None, f"Welcome to {APP_NAME}!", "Please select a folder to store your mods.\nNote: this is NOT your game's ~mods folder.")
     folder = QFileDialog.getExistingDirectory(
@@ -66,7 +67,7 @@ def default_game_folder():
 
     if not default_root:
         # Auto-detection failed, prompt the user.
-        app = QApplication.instance() or QApplication(sys.argv)
+        app = QApplication.instance() or QApplication(qt_argv(sys.argv))
         QMessageBox.information(
             None,
             "Setup: Game Directory",
@@ -167,14 +168,14 @@ def load_config():
         return _config.apply_defaults(result.config)
 
     if result.status == _config.LoadStatus.CORRUPT_BACKED_UP:
-        QApplication.instance() or QApplication(sys.argv)
+        QApplication.instance() or QApplication(qt_argv(sys.argv))
         QMessageBox.warning(
             None,
             "Configuration Error",
             f"Your config.json file was corrupt and has been backed up to:\n{result.backup_path}\n\nA new configuration will be created."
         )
     elif result.status == _config.LoadStatus.CORRUPT_NOT_BACKED_UP:
-        QApplication.instance() or QApplication(sys.argv)
+        QApplication.instance() or QApplication(qt_argv(sys.argv))
         QMessageBox.critical(
             None,
             "Configuration Error",

@@ -3,6 +3,7 @@ import sys
 import os
 
 from PySide6.QtWidgets import QApplication
+from boostpit.platform.qt_args import qt_argv
 from ..constants import APP_NAME
 from ..ui.main_window import BoostPitWindow
 from . import util as Util
@@ -17,7 +18,7 @@ import platform
 def main() -> None:
     """Start the legacy v1.1.5 application (single-instance check, window, event loop)."""
     # Single instance via a per-user local socket (ADR-010); no TCP port is opened.
-    app = QApplication.instance() or QApplication(sys.argv)
+    app = QApplication.instance() or QApplication(qt_argv(sys.argv))
     instance = SingleInstance()
     if not instance.start_primary():
         # Another instance is running: forward the URL (or ask it to raise its window).

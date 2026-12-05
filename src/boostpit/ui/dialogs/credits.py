@@ -1,5 +1,6 @@
 import sys
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QPushButton, QVBoxLayout
+from boostpit.platform.qt_args import qt_argv
 from PySide6.QtGui import QFont
 
 class CreditsWindow(QDialog):
@@ -39,7 +40,7 @@ class CreditsWindow(QDialog):
         self.setLayout(layout)
 
 if __name__ == '__main__':
-    app = QApplication(sys.argv)
+    app = QApplication(qt_argv(sys.argv))
     window = CreditsWindow()
     window.show()
     sys.exit(app.exec())

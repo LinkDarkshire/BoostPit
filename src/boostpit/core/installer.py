@@ -40,6 +40,8 @@ logger = logging.getLogger(__name__)
 
 STAGING_DIR_NAME: Final = ".boostpit-staging"
 LEGACY_STAGING_DIR_NAMES: Final = (".crosspatch-staging",)
+# Timestamp granularity of FAT file systems; entries this close to older_than are kept.
+MTIME_TOLERANCE_S: Final = 2.0
 MAX_FOLDER_NAME = 80
 
 _INVALID_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
@@ -649,19 +651,30 @@ def find_installed_by_gb(mods_folder: Path, item_type: str, item_id: int) -> str
     return page_match
 
 
-def _cleanup_staging_dir(base: Path) -> None:
+def _cleanup_staging_dir(base: Path, older_than: float | None = None) -> None:
     """
     Function: _cleanup_staging_dir
     Description: Deletes all jobs in a staging folder except those holding a previous
-        mod version (old/), then removes the folder if it is empty.
+        mod version (old/) and, if older_than is given, those not older than that time
+        (minus MTIME_TOLERANCE_S).
+        Then removes the folder if it is empty.
 
     Args:
         base (Path): A real staging directory.
+        older_than (float | None): Epoch seconds; only entries whose own (lstat)
+            modification time is smaller than older_than minus MTIME_TOLERANCE_S are
+            removed. None removes all entries.
 
     Returns:
         None
     """
     for child in base.iterdir():
+        if older_than is not None:
+            try:
+                if child.lstat().st_mtime >= older_than - MTIME_TOLERANCE_S:
+                    continue
+            except OSError:
+                continue
         if (child / "old").exists() and not child.is_symlink():
             logger.warning("Keeping staging job %s: it holds a previous mod version", child)
         elif child.is_dir() or child.is_symlink():
@@ -699,13 +712,21 @@ def _cleanup_legacy_staging(mods: Path) -> None:
             logger.warning("Legacy staging cleanup failed for %s: %s", legacy, exc)
 
 
-def cleanup_staging(mods_folder: Path) -> None:
+def cleanup_staging(mods_folder: Path, *, older_than: float | None = None) -> None:
     """
     Function: cleanup_staging
-    Description: Removes leftovers of aborted installations. Never raises.
+    Description: Removes leftovers of aborted installations. Never raises. With older_than
+        a staging folder created while the application was starting (for example by a
+        1-Click install from the command line) is kept, with a tolerance of
+        MTIME_TOLERANCE_S seconds for coarse file system timestamps (FAT: 2 s). The old
+        product name's folder is not filtered by time; its jobs holding a previous mod
+        version (old/) are kept like everywhere else.
 
     Args:
         mods_folder (Path): Mods folder.
+        older_than (float | None): Epoch seconds; only entries of the staging folder whose
+            lstat modification time is smaller than older_than minus MTIME_TOLERANCE_S are
+            removed. None removes all entries.
 
     Returns:
         None
@@ -722,6 +743,6 @@ def cleanup_staging(mods_folder: Path) -> None:
         if not _is_real_dir_in(mods, base):
             logger.warning("Ignoring staging path %s: not a plain directory", base)
             return
-        _cleanup_staging_dir(base)
+        _cleanup_staging_dir(base, older_than)
     except (OSError, InstallError) as exc:
         logger.warning("Staging cleanup failed: %s", exc)

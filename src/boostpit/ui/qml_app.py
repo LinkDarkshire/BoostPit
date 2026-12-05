@@ -36,9 +36,9 @@ from boostpit.paths import AppPaths
 from boostpit.ui.bridge.app import AppBridge
 from boostpit.ui.bridge.browser import BrowserController
 from boostpit.ui.bridge.dialogs import DialogsBridge
-from boostpit.ui.bridge.installed import Deployer, InstalledController, legacy_deployer
+from boostpit.ui.bridge.installed import Deployer, InstalledController
 from boostpit.ui.bridge.theme import ThemeBridge
-from boostpit.ui.first_run import FirstRunController, run_first_run
+from boostpit.ui.first_run import FirstRunController
 from boostpit.ui.images.icon_provider import IconProvider, LogoProvider, logo_dir
 from boostpit.ui.images.preview_provider import PreviewProvider, PreviewStore
 from boostpit.ui.style.fonts import load_fonts
@@ -476,6 +476,8 @@ def create_engine(
     )
     engine.cp_owns_browser = owns_browser  # type: ignore[attr-defined]
     engine.cp_first_run = first_run  # type: ignore[attr-defined]
+    engine.cp_app = app_bridge  # type: ignore[attr-defined]
+    engine.cp_dialogs = dialogs  # type: ignore[attr-defined]
     engine.cp_installed = installed_ctl  # type: ignore[attr-defined]
     engine.destroyed.connect(partial(_INSTANCES.pop, pointer, None))
     engine.cp_pool = ctx.pool  # type: ignore[attr-defined]
@@ -532,9 +534,10 @@ def configure_application(app: QApplication) -> None:
 def run(argv: list[str] | None = None) -> int:
     """
     Function: run
-    Description: Starts the QML user interface with the real configuration and runs the
-        event loop. Used when BOOSTPIT_UI=qml is set (the Widgets UI stays the default
-        until T-057).
+    Description: Starts the QML user interface through the application start-up sequence
+        (boostpit.app.run): paths, logging, single instance, first run, background jobs.
+        Kept for callers that start the QML shell directly; boostpit.app.main is the
+        normal entry point.
 
     Args:
         argv (list[str] | None): Command line; None uses sys.argv.
@@ -542,45 +545,17 @@ def run(argv: list[str] | None = None) -> int:
     Returns:
         int: Process exit code.
     """
-    from boostpit.config import apply_defaults, load_config
-    from boostpit.core.game import launch_game
-    from boostpit.gamebanana.cache import DiskCache
+    import time
+
+    from boostpit import app as app_module
     from boostpit.logging_setup import setup_logging
     from boostpit.paths import ensure_dirs, resolve_app_paths
-    from boostpit.ui.i18n import install_translator
 
-    existing = QApplication.instance()
-    app = (
-        existing
-        if isinstance(existing, QApplication)
-        else QApplication(argv if argv is not None else sys.argv)
-    )
-    configure_application(app)
+    started_at = time.time()
     paths = resolve_app_paths()
     ensure_dirs(paths)
     setup_logging(paths)
-    install_translator(app)
-    result = load_config(paths.config_file)
-    config = apply_defaults(dict(result.config))
-    client = GameBananaClient(DiskCache(paths.cache_dir / "http"))
-    ctx = UiContext(
-        config=config,
-        paths=paths,
-        client=client,
-        launch_game=lambda: launch_game(None),
-        deployer=legacy_deployer,
-    )
-    try:
-        engine = create_engine(app, ctx)
-    except UiLoadError as exc:
-        _LOG.error("%s", exc)
-        return 1
-    if not run_first_run(paths, config, controller=engine.cp_first_run):  # type: ignore[attr-defined]
-        shutdown_engine(engine)
-        return 0
-    code = int(app.exec())
-    shutdown_engine(engine)
-    return code
+    return app_module.run(list(argv if argv is not None else sys.argv), paths, started_at)
 
 
 def ui_mode() -> str:

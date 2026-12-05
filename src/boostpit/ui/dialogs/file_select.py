@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QTreeWidget, QTreeWidgetItem, QPushButton, QSplitter, QDialogButtonBox, QHeaderView, QMessageBox,
     QWidget, QFrame, QStyle
 )
+from boostpit.platform.qt_args import qt_argv
 from PySide6.QtGui import QPixmap, QImage, QFont
 from PySide6.QtCore import Qt, Signal, QObject
 
@@ -210,7 +211,7 @@ class FileSelectDialog(QDialog):
 
 if __name__ == '__main__':
     # This is for testing purposes
-    app = QApplication(sys.argv)
+    app = QApplication(qt_argv(sys.argv))
     # You would need to provide some sample item_data here to run this directly
     sample_data = {
         '_sName': 'Test Mod',

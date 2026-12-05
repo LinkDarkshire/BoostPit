@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 
 from boostpit.constants import APP_NAME, LEGACY_APP_DIR_NAME
 from boostpit.migration import MigrationReport
+from boostpit.platform.qt_args import qt_argv
 
 _CONTEXT = "MigrationPrompt"
 
@@ -56,7 +57,7 @@ def ask_migration_failure(report: MigrationReport) -> MigrationChoice:
     """
     existing = QApplication.instance()
     if not isinstance(existing, QApplication):
-        QApplication(sys.argv)
+        QApplication(qt_argv(sys.argv))
     box = QMessageBox()
     box.setIcon(QMessageBox.Icon.Warning)
     box.setWindowTitle(APP_NAME)
