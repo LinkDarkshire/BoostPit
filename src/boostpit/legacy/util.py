@@ -449,7 +449,15 @@ def check_for_updates_pyside(parent_window):
     remote_info = {"tag_name": release.version, "html_url": release.url}
     if platform.system() == "Windows":
         # The Windows updater needs the asset list of the release.
-        remote_info = fetch_remote_version() or remote_info
+        # The second response is untrusted again: it must carry the same tag and a
+        # package asset of the application scheme, otherwise no assets are passed on.
+        second = fetch_remote_version()
+        if (
+            isinstance(second, dict)
+            and second.get("tag_name") == release.version
+            and app_update.has_boostpit_asset(second, release.version)
+        ):
+            remote_info = second
     print(f"{APP_NAME} {APP_VERSION} is outdated, Latest Version is {release.version}")
     # The parent window must have a signal to handle this from a non-GUI thread.
     if hasattr(parent_window, 'update_check_finished'):
