@@ -54,6 +54,7 @@ _LOG = logging.getLogger(__name__)
 _CTX = "InstalledController"
 
 STATE_LOADING: Final = "loading"
+_UPDATE_ACTIVITY: Final = "update-check"
 STATE_READY: Final = "ready"
 STATE_EMPTY: Final = "empty"
 VIEW_GRID: Final = "grid"
@@ -518,6 +519,7 @@ class InstalledController(QObject):
         self._mode = mode if mode in VIEW_MODES else VIEW_GRID
         self._state = STATE_LOADING
         self._busy = False
+        self._update_running = False
         self._generation = 0
         self._pending: dict[str, bool] = {}
         self._order_dirty = False
@@ -1644,7 +1646,8 @@ class InstalledController(QObject):
         """
         Function: InstalledController.checkUpdates
         Description: Checks all mods with a GameBanana origin for updates in the worker pool
-            and marks the ones that have an update.
+            and marks the ones that have an update. A second call while a check runs only
+            reports that one is already running.
 
         Args:
             None
@@ -1656,17 +1659,27 @@ class InstalledController(QObject):
             self._status(_tr("Update check is not available."))
             return
         infos = [r.info for r in self._model.rows()]
+        if self._update_running:
+            self._status(_tr("Update check already running."))
+            return
         errors: list[Exception] = []
         self._status(_tr("Checking for updates..."))
-        run_in_background(
-            lambda: (
-                check_updates(infos, self._api, on_error=lambda _n, e: errors.append(e)),
-                list(errors),
-            ),
-            on_result=self._updates_checked,
-            on_error=lambda exc: self._updates_failed(exc),
-            pool=self._pool,
-        )
+        self._update_running = True
+        if self._app is not None:
+            self._app.begin_activity(_UPDATE_ACTIVITY)
+        try:
+            run_in_background(
+                lambda: (
+                    check_updates(infos, self._api, on_error=lambda _n, e: errors.append(e)),
+                    list(errors),
+                ),
+                on_result=self._updates_checked,
+                on_error=lambda exc: self._updates_failed(exc),
+                pool=self._pool,
+            )
+        except Exception:
+            self._end_update_activity()
+            raise
 
     def _updates_checked(self, result: tuple[dict[str, UpdateInfo], list[Exception]]) -> None:
         """
@@ -1680,6 +1693,7 @@ class InstalledController(QObject):
         Returns:
             None
         """
+        self._end_update_activity()
         updates, errors = result
         if errors and not updates:
             offline = all(isinstance(e, NetworkError) for e in errors)
@@ -1710,7 +1724,23 @@ class InstalledController(QObject):
             None
         """
         _LOG.error("Update check failed: %r", exc)
+        self._end_update_activity()
         self._status(_tr("Update check failed."))
+
+    def _end_update_activity(self) -> None:
+        """
+        Function: InstalledController._end_update_activity
+        Description: Tells the shell bridge that the update check is over (idle policy).
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        self._update_running = False
+        if self._app is not None:
+            self._app.end_activity(_UPDATE_ACTIVITY)
 
 
 def legacy_deployer(cfg: dict[str, Any], order: list[str], enabled: dict[str, bool]) -> None:

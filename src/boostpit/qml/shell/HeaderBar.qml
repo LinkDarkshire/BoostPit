@@ -22,11 +22,12 @@ Rectangle {
     color: Theme.colors.bgBase
 
     SpeedLines {
+        objectName: "headerSpeedLines"
         x: root.width * 2 / 3
         width: root.width / 3
         height: root.height - accent.height
         seed: "header"
-        animated: true
+        animated: App.busy || App.activityRunning
         maxAlpha: 0.35
     }
 
