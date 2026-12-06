@@ -41,6 +41,7 @@ from boostpit.ui.first_run import FirstRunController
 from boostpit.ui.images.icon_provider import IconProvider, LogoProvider, logo_dir
 from boostpit.ui.images.preview_provider import PreviewProvider, PreviewStore
 from boostpit.ui.style.fonts import load_fonts
+from boostpit.ui.ui_ready import attach_measurement
 
 _LOG = logging.getLogger(__name__)
 
@@ -487,6 +488,7 @@ def create_engine(
     window = engine.rootObjects()[0]
     if isinstance(window, QWindow):
         configure_window(window)
+    attach_measurement(engine)
     return engine
 
 
