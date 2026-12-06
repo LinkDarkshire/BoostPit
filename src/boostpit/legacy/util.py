@@ -5,7 +5,6 @@ import shutil
 import subprocess
 import zipfile
 import urllib.request
-import webbrowser
 import platform
 import re
 import sys

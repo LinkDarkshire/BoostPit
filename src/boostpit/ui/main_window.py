@@ -755,6 +755,19 @@ class BoostPitWindow(QMainWindow):
         if not pak_data:
             try:
                 pak_data = PakInspector.generate_mod_pak_manifest(mod_path)
+                if not pak_data:
+                    # Never show an empty dialog and never persist an empty result.
+                    if PakInspector.find_parser() is None:
+                        from ..legacy.parser_notice import PARSER_MISSING_MESSAGE
+
+                        QMessageBox.information(self, "Pak Inspector", PARSER_MISSING_MESSAGE)
+                    else:
+                        QMessageBox.warning(
+                            self,
+                            "Pak Inspector",
+                            "Could not analyze the pak files of this mod, see the log for details.",
+                        )
+                    return
                 # persist to info.json if possible
                 try:
                     info_path = os.path.join(mod_path, "info.json")
