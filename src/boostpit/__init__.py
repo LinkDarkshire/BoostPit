@@ -1,3 +1,3 @@
-"""CrossPatch - mod manager for Sonic Racing CrossWorlds."""
+"""Mod manager for Sonic Racing CrossWorlds (package root, holds the version)."""
 
-__version__ = "1.2.0"
+__version__ = "0.1.0"

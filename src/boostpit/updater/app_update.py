@@ -1,6 +1,7 @@
-"""Notice about a newer CrossPatch release (FA-42, docs/ARCHITEKTUR.md section 5.1).
+"""Notice about a newer application release (FA-42, docs/ARCHITEKTUR.md section 5.1, ADR-056).
 
-Only checks the GitHub releases API of the fork and reports the result. It never
+Only checks the GitHub releases API of the repository and reports the result. Only
+releases that carry an own package asset count; tags of the former product are ignored. It never
 downloads or runs an update; the user is pointed to the release page instead.
 """
 
@@ -11,6 +12,7 @@ import json
 import logging
 import os
 import re
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http.cookiejar import DefaultCookiePolicy
@@ -21,7 +23,7 @@ from urllib.parse import urljoin, urlsplit
 import requests
 from requests.cookies import RequestsCookieJar
 
-from boostpit.constants import APP_VERSION, RELEASES_URL, UPDATE_URL, USER_AGENT
+from boostpit.constants import APP_NAME, APP_VERSION, RELEASES_URL, UPDATE_URL, USER_AGENT
 
 _LOG = logging.getLogger(__name__)
 
@@ -52,7 +54,7 @@ class ReleaseInfo:
     Description: A newer release of the application.
 
     Attributes:
-        version (str): Release tag as published, for example "v3.4.0".
+        version (str): Release tag as published, for example "v0.4.0".
         url (str): Fixed release page the user is pointed to.
     """
 
@@ -64,8 +66,8 @@ def is_newer_version(local: str | None, remote: str | None) -> bool:
     """
     Function: is_newer_version
     Description: Tells whether the remote version is newer than the local one.
-        Same rules as the original app: every character except digits and dots is dropped
-        ("v3.4.0-beta" is read as 3.4.0) and missing parts count as zero.
+        A leading "v" is tolerated, a pre-release or build suffix ("-beta", "+build")
+        is cut off ("v0.4.0-beta" is read as 0.4.0) and missing parts count as zero.
 
     Args:
         local (str | None): Installed version.
@@ -81,12 +83,13 @@ def is_newer_version(local: str | None, remote: str | None) -> bool:
         Description: Converts a version string into a list of integers.
 
         Args:
-            value (str): Version text such as "v3.4.0-beta".
+            value (str): Version text such as "v0.4.0-beta".
 
         Returns:
             list[int]: The numeric parts.
         """
-        cleaned = re.sub(r"[^0-9.]", "", str(value))
+        core = re.split(r"[-+]", str(value), maxsplit=1)[0]
+        cleaned = re.sub(r"[^0-9.]", "", core)
         return [int(part) for part in cleaned.split(".") if part.isdigit()]
 
     lv, rv = to_nums(local or "0"), to_nums(remote or "0")
@@ -477,13 +480,60 @@ def download_asset(
             dest.unlink(missing_ok=True)
 
 
+def _platform_asset_re(version: str) -> re.Pattern[str]:
+    """
+    Function: _platform_asset_re
+    Description: Builds the asset name pattern of the current platform for one
+        version: <app>-<version>-x86_64.AppImage on Linux and
+        <app>-<version>-windows*.zip on Windows (ADR-056).
+
+    Args:
+        version (str): Version without prefix, for example "0.2.0".
+
+    Returns:
+        re.Pattern[str]: Pattern that must match the complete asset name.
+    """
+    ver = re.escape(version)
+    name = re.escape(APP_NAME)
+    if sys.platform.startswith("win"):
+        return re.compile(rf"{name}-{ver}-windows[A-Za-z0-9._+\-]*\.zip")
+    return re.compile(rf"{name}-{ver}-x86_64\.AppImage")
+
+
+def has_boostpit_asset(data: Mapping[str, Any], tag: str) -> bool:
+    """
+    Function: has_boostpit_asset
+    Description: Tells whether a release carries a package asset of the application naming
+        scheme for the current platform and the version of its tag (ADR-056). Old
+        Releases of the former product have no such asset.
+
+    Args:
+        data (Mapping[str, Any]): Release object from the GitHub API (untrusted).
+        tag (str): Validated release tag, for example "v0.2.0".
+
+    Returns:
+        bool: True if a matching asset exists.
+    """
+    assets = data.get("assets")
+    if not isinstance(assets, list):
+        return False
+    pattern = _platform_asset_re(tag[1:] if tag[:1] in "vV" else tag)
+    return any(
+        isinstance(asset, dict)
+        and isinstance(asset.get("name"), str)
+        and pattern.fullmatch(asset["name"]) is not None
+        for asset in assets
+    )
+
+
 def check_latest_release(
     session: requests.Session | None = None, current: str = APP_VERSION
 ) -> ReleaseInfo | None:
     """
     Function: check_latest_release
-    Description: Asks the GitHub API for the latest release of the fork and returns
-        it if it is newer than the running version. Every failure (offline, HTTP
+    Description: Asks the GitHub API for the latest release and returns it if it is an
+        application release (package asset of the naming scheme, ADR-056) and newer
+        than the running version. Every failure (offline, HTTP
         error, bad data) is only logged and yields None.
 
     Args:
@@ -501,6 +551,9 @@ def check_latest_release(
     tag = data.get("tag_name")
     if not isinstance(tag, str) or not _TAG_RE.fullmatch(tag):
         _LOG.info("Update check: missing or invalid tag")
+        return None
+    if not has_boostpit_asset(data, tag):
+        _LOG.info("Update check: latest release has no matching package asset")
         return None
     if not is_newer_version(current, tag):
         return None
