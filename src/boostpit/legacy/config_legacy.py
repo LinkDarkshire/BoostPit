@@ -3,17 +3,26 @@ import os
 import json
 import sys
 import ctypes
-import re
 from pathlib import Path
-if platform.system() == "Windows": import winreg
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 from boostpit.platform.qt_args import qt_argv
 
 from .. import config as _config
-from ..errors import ConfigError
+from ..core.game import validate_game_dir
+from ..core.mods_folder import (
+    CONFIRM_NO_PERMISSIONS,
+    CONFIRM_SHARED,
+    ModsFolderError,
+    check_mods_folder,
+    create_mods_folder,
+    mods_folder_confirmation,
+)
+from ..core.steam import find_game_installs
+from ..errors import ConfigError, InvalidGameFolderError
 from ..constants import APP_NAME
 from ..paths import is_portable, resolve_app_paths
 from ..platform.url_handler import register_url_handler
+from ..ui.first_run import mods_folder_message
 
 def is_packaged():
     """Checks if the application is running as a packaged executable."""
@@ -27,57 +36,123 @@ def get_config_dir():
 CONFIG_DIR = get_config_dir()
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
 
-def default_mods_folder():
-    """Determines the default mods folder path based on operating mode."""
+def _ensure_app():
+    """Returns the running QApplication or creates one with hardened Qt arguments (T-018)."""
+    return QApplication.instance() or QApplication(qt_argv(sys.argv))
+
+
+def _ask_folder(title):
+    """Shows a folder chooser and returns the chosen path ("" if cancelled)."""
+    return QFileDialog.getExistingDirectory(None, title)
+
+
+def _choose_game_install(installs):
+    """
+    Lets the user pick one of several detected game installations.
+
+    Args:
+        installs: list of boostpit.core.steam.GameInstall (at least two).
+
+    Returns:
+        The chosen game folder as str, or "" if the dialog was cancelled.
+    """
+    labels = [f"{inst.game_root}  ({inst.steam.kind.value})" for inst in installs]
+    label, ok = QInputDialog.getItem(
+        None,
+        "Setup: Game Directory",
+        "The game was found in several places. Which one do you want to use?",
+        labels,
+        0,
+        False,
+    )
+    if not ok:
+        return ""
+    return str(installs[labels.index(label)].game_root)
+
+
+def _confirm_mods_folder(reason):
+    """Asks whether a folder that needs confirmation may be used; returns True if so."""
+    texts = {
+        CONFIRM_NO_PERMISSIONS: "Drive without access permissions - other users could change your mods. Use anyway?",
+        CONFIRM_SHARED: "Other users may be able to change this folder. Use it anyway?",
+    }
+    text = texts.get(reason, "This folder is not empty and does not look like a mod folder. Use it anyway?")
+    answer = QMessageBox.question(None, "Mod folder", text)
+    return answer == QMessageBox.StandardButton.Yes
+
+
+def default_mods_folder(game_root=None):
+    """
+    Determines the default mods folder path based on operating mode.
+
+    The chosen folder must pass core.mods_folder.check_mods_folder; a refusal shows the
+    reason and asks again. Cancelling still exits (until T-057).
+    """
     if is_portable():
         path = os.path.join(os.getcwd(), "mods")
         os.makedirs(path, exist_ok=True)
         return path
 
-    # Ensure a QApplication instance exists
-    app = QApplication.instance() or QApplication(qt_argv(sys.argv))
+    _ensure_app()
 
     QMessageBox.information(None, f"Welcome to {APP_NAME}!", "Please select a folder to store your mods.\nNote: this is NOT your game's ~mods folder.")
-    folder = QFileDialog.getExistingDirectory(
-        None,
-        "Select a folder to store your mods"
-    )
-    if not folder:
-        sys.exit("No mods folder selected. Exiting.")
-    return folder
+    game = Path(game_root) if game_root else None
+    while True:
+        folder = _ask_folder("Select a folder to store your mods")
+        if not folder:
+            sys.exit("No mods folder selected. Exiting.")
+        try:
+            resolved = check_mods_folder(Path(folder), game.resolve() if game else None)
+            reason = mods_folder_confirmation(resolved)
+            if reason is not None and not _confirm_mods_folder(reason):
+                continue
+            create_mods_folder(resolved)
+        except ModsFolderError as e:
+            QMessageBox.warning(None, "Mod folder", mods_folder_message(e))
+            continue
+        except (OSError, RuntimeError) as e:
+            print(f"Cannot use mod folder {folder}: {e}")
+            QMessageBox.warning(None, "Mod folder", "This folder cannot be used. Please choose another one.")
+            continue
+        return str(resolved)
 
 def default_game_folder():
-    """Tries to auto-detect the game folder, and prompts the user if it fails."""
+    """
+    Tries to auto-detect the game folder (all Steam libraries, Flatpak, Snap via
+    core.steam.find_game_installs), and prompts the user if it fails or several are found.
+    """
     default_root = ""
     detected = False
-    if platform.system() == "Windows":
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\\Valve\\Steam") as key:
-                steam_path = winreg.QueryValueEx(key, "SteamPath")[0]
-                default_root = _find_game_in_steam_libraries(steam_path)
-                detected = bool(default_root)
-        except FileNotFoundError:
-            print("Steam registry key not found.")
-    elif platform.system() == "Linux":
-        # This path is still a guess, but it's a common one.
-        linux_path = os.path.join(os.path.expanduser("~"), ".local", "share", "Steam", "steamapps", "common", "SonicRacingCrossWorlds")
-        if os.path.isdir(linux_path):
-            default_root = linux_path
-            detected = True
+    try:
+        installs = find_game_installs()
+    except Exception as e:  # detection must never stop the setup
+        print(f"Game detection failed: {e}")
+        installs = []
+    if len(installs) == 1:
+        default_root = str(installs[0].game_root)
+        detected = True
+    elif installs:
+        _ensure_app()
+        default_root = _choose_game_install(installs)
+        detected = bool(default_root)
 
     if not default_root:
         # Auto-detection failed, prompt the user.
-        app = QApplication.instance() or QApplication(qt_argv(sys.argv))
+        _ensure_app()
         QMessageBox.information(
             None,
             "Setup: Game Directory",
             "Could not automatically find Sonic Racing Crossworlds. Please select the game's installation folder."
         )
-        folder = QFileDialog.getExistingDirectory(None, "Select Sonic Racing Crossworlds Folder")
-
-        if not folder:
-            sys.exit("No game folder selected. Exiting.")
-        default_root = folder
+        while True:
+            folder = _ask_folder("Select Sonic Racing Crossworlds Folder")
+            if not folder:
+                sys.exit("No game folder selected. Exiting.")
+            try:
+                default_root = str(validate_game_dir(Path(folder)))
+                break
+            except InvalidGameFolderError as e:
+                QMessageBox.warning(None, "Game folder", e.user_hint or "This is not the game folder.")
     return default_root, detected
 
 _original_stdout = sys.stdout
@@ -122,45 +197,6 @@ def hide_console():
     except Exception as e:
         print(f"Failed to hide console: {e}")
 
-def _find_game_in_steam_libraries(steam_path, app_id="2486820"):
-    """Parses Steam's library file to find the game in any library folder."""
-    library_folders_vdf = os.path.join(steam_path, "steamapps", "libraryfolders.vdf")
-    app_manifest_file = f"appmanifest_{app_id}.acf"
-
-    # List of all potential library paths, starting with the main one
-    library_paths = [steam_path]
-
-    if os.path.exists(library_folders_vdf):
-        try:
-            with open(library_folders_vdf, "r", encoding="utf-8") as f:
-                # This regex finds all "path" values in the VDF file
-                found_paths = re.findall(r'"path"\s+"([^"]+)"', f.read())
-                for path in found_paths:
-                    library_paths.append(path.replace("\\\\", "\\"))
-        except Exception as e:
-            print(f"Could not parse libraryfolders.vdf: {e}")
-
-    # Now, search for the appmanifest file in each library
-    for library_path in library_paths:
-        manifest_path = os.path.join(library_path, "steamapps", app_manifest_file)
-        if os.path.exists(manifest_path):
-            try:
-                with open(manifest_path, "r", encoding="utf-8") as f:
-                    content = f.read()
-                    # Find the "installdir" value
-                    match = re.search(r'"installdir"\s+"([^"]+)"', content)
-                    if match:
-                        game_folder_name = match.group(1)
-                        game_path = os.path.join(library_path, "steamapps", "common", game_folder_name)
-                        if os.path.isdir(game_path):
-                            print(f"Found game at: {game_path}")
-                            return game_path
-            except Exception as e:
-                print(f"Error reading manifest file {manifest_path}: {e}")
-
-    print("Game not found in any Steam library.")
-    return "" # Return empty if not found
-
 def load_config():
     """Loads the configuration via boostpit.config; runs first-time setup dialogs if needed."""
     result = _config.load_config(Path(CONFIG_FILE))
@@ -187,7 +223,7 @@ def load_config():
     try:
         default_root, detected = default_game_folder()
         cfg = {
-            "mods_folder": default_mods_folder(),
+            "mods_folder": default_mods_folder(default_root),
             "game_root": default_root,
             **_config.derive_game_paths(Path(default_root)),
             "enabled_mods": {},

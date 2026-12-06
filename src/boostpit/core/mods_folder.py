@@ -29,6 +29,7 @@ CODE_CREATE: Final = "create"
 CODE_ACCESS: Final = "access"
 CODE_FOREIGN_OWNER: Final = "foreign_owner"
 CODE_WORLD_WRITABLE: Final = "world_writable"
+CODE_NAME: Final = "bad_name"
 # Confirmation reasons of mods_folder_confirmation (not errors).
 CONFIRM_UNRELATED: Final = "unrelated"
 CONFIRM_SHARED: Final = "shared"
@@ -67,6 +68,14 @@ _MOUNTINFO_MAX_BYTES: Final = 1024 * 1024
 # Filesystems without Unix permissions: the mount shows every folder as 0777 for its owner.
 _NO_PERMISSION_FS: Final = frozenset({"vfat", "msdos", "exfat", "ntfs", "ntfs3", "fuseblk"})
 _OCTAL_ESCAPE: Final = re.compile(rb"\\([0-7]{3})")
+# Folder-name rules for a new mod folder (portable: the strictest platform wins).
+_MAX_NAME_BYTES: Final = 255
+_NAME_FORBIDDEN_CHARS: Final = frozenset('<>:"/\\|?*')
+_WINDOWS_RESERVED: Final = frozenset(
+    {"con", "prn", "aux", "nul", "conin$", "conout$"}
+    | {f"com{c}" for c in "0123456789\u00b9\u00b2\u00b3"}
+    | {f"lpt{c}" for c in "0123456789\u00b9\u00b2\u00b3"}
+)
 
 
 class ModsFolderError(BoostPitError):
@@ -599,3 +608,42 @@ def create_mods_folder(path: Path) -> None:
         raise ModsFolderError(
             CODE_CREATE, f"Cannot create {path}: {exc}", user_hint="Folder cannot be created."
         ) from exc
+
+
+def check_new_folder_name(name: str) -> str:
+    """
+    Function: check_new_folder_name
+    Description: Validates the name of a folder that is about to be created inside a chosen
+        parent folder (at most 255 UTF-8 bytes). Only a single path component is accepted: no
+        separators, no "." or "..", no control or Windows-forbidden characters, no trailing
+        dot or space and no reserved Windows device names (also with an extension). The rules
+        are the same on every platform so a folder made on Linux stays usable on Windows.
+
+    Args:
+        name (str): The name typed by the user.
+
+    Returns:
+        str: The name without surrounding whitespace.
+
+    Raises:
+        ModsFolderError: With CODE_NAME if the name cannot be used.
+    """
+    stripped = name.strip()
+    problem: str | None = None
+    if not stripped or len(stripped.encode("utf-8", "replace")) > _MAX_NAME_BYTES:
+        problem = "empty or too long (UTF-8 bytes)"
+    elif stripped in (".", ".."):
+        problem = "relative component"
+    elif any(c in _NAME_FORBIDDEN_CHARS or ord(c) < 0x20 or ord(c) == 0x7F for c in stripped):
+        problem = "forbidden character"
+    elif stripped.endswith("."):
+        problem = "trailing dot"
+    elif stripped.split(".", 1)[0].rstrip().lower() in _WINDOWS_RESERVED:
+        problem = "reserved name"
+    if problem is not None:
+        raise ModsFolderError(
+            CODE_NAME,
+            f"Folder name rejected ({problem}): {name!r}",
+            user_hint="This folder name cannot be used.",
+        )
+    return stripped
