@@ -26,6 +26,7 @@ from boostpit.core.mods_folder import (
     CODE_CREATE,
     CODE_FOREIGN_OWNER,
     CODE_HOME,
+    CODE_NAME,
     CODE_NETWORK,
     CODE_NO_PARENT,
     CODE_NOT_A_FOLDER,
@@ -38,6 +39,7 @@ from boostpit.core.mods_folder import (
     CONFIRM_SHARED,
     ModsFolderError,
     check_mods_folder,
+    check_new_folder_name,
     check_overlap,
     create_mods_folder,
     mods_folder_confirmation,
@@ -97,6 +99,9 @@ def mods_folder_message(error: ModsFolderError) -> str:
         ),
         CODE_FOREIGN_OWNER: _tr("This folder belongs to another user. Please choose your own."),
         CODE_CREATE: _tr("This folder cannot be created. Please choose another one."),
+        CODE_NAME: _tr(
+            "This name cannot be used. Avoid slashes, special characters and reserved names."
+        ),
     }
     return texts.get(error.code, _tr("This folder cannot be used. Please choose another one."))
 
@@ -717,6 +722,88 @@ class FirstRunController(QObject):
             self._on_mods_changed()
         self._set_message("")
         self._check_game()
+
+    @Slot(str, str, result=str)
+    def createModsSubfolder(self, parent_text: str, name: str) -> str:  # noqa: N802 - QML slot
+        """
+        Function: FirstRunController.createModsSubfolder
+        Description: "New folder..." of the mod folder step: creates a folder called name
+            inside the chosen parent. The parent is the chosen folder if it exists, else its
+            parent, else the parent of the suggestion. The name must be one clean component,
+            the resulting path passes check_mods_folder before anything is created and only
+            the last component is made (0700). A parent that needs a confirmation (shared
+            folder) is not touched here: the path is returned and created by OK, after the
+            usual question.
+
+        Args:
+            parent_text (str): Folder path or file URL currently in the mod folder field.
+            name (str): Name of the new folder.
+
+        Returns:
+            str: The path of the new folder to show in the field, "" if it was refused (the
+                reason is in the message).
+        """
+        if self._stage != STAGE_MODS:
+            return ""
+        self._clear_pending()
+        try:
+            leaf = check_new_folder_name(name)
+            parent = self._new_folder_parent(parent_text)
+            target = parent / leaf
+            if target.exists():
+                self._set_message(_tr("A folder with this name already exists."))
+                return ""
+            game_text = self._cfg.get("game_root")
+            game_root = (
+                Path(game_text)
+                if isinstance(game_text, str) and Path(game_text).is_absolute()
+                else None
+            )
+            resolved = check_mods_folder(target, game_root.resolve() if game_root else None)
+            if mods_folder_confirmation(resolved) is not None:
+                self._set_message(_tr("The folder will be created when you press OK."))
+                return str(resolved)
+            create_mods_folder(resolved)
+        except InvalidGameFolderError as exc:
+            self._set_message(exc.user_hint or _tr("Please choose a folder."))
+            return ""
+        except ModsFolderError as exc:
+            _LOG.warning("New mod folder refused: %s", exc)
+            self._set_message(mods_folder_message(exc))
+            return ""
+        except (OSError, RuntimeError):
+            _LOG.warning("Cannot create new mod folder in %s", parent_text, exc_info=True)
+            self._set_message(_tr("This folder cannot be created. Please choose another one."))
+            return ""
+        self._set_message("")
+        return str(resolved)
+
+    def _new_folder_parent(self, text: str) -> Path:
+        """
+        Function: FirstRunController._new_folder_parent
+        Description: Picks the folder in which a new mod folder is created.
+
+        Args:
+            text (str): Folder path or file URL from the mod folder field (may be empty).
+
+        Returns:
+            Path: An existing absolute folder.
+
+        Raises:
+            InvalidGameFolderError: If the text is malformed.
+            ModsFolderError: With CODE_NO_PARENT if no existing parent can be found.
+        """
+        candidates: list[Path] = []
+        if text.strip():
+            chosen = parse_folder_input(text)
+            candidates += [chosen, chosen.parent]
+        candidates.append(Path(self._get_mods_suggestion()).parent)
+        for candidate in candidates:
+            if candidate.is_dir():
+                return candidate
+        raise ModsFolderError(
+            CODE_NO_PARENT, "No existing parent for the new folder", user_hint="Parent missing."
+        )
 
     @Slot()
     def cancelSetup(self) -> None:  # noqa: N802 - QML slot

@@ -33,7 +33,9 @@ ProgressBar {
             width: root.indeterminate ? parent.width * 0.3 : parent.width * root.visualPosition
 
             NumberAnimation on x {
-                running: root.indeterminate && !Theme.reducedMotion && root.visible
+                // qmllint disable missing-property
+                running: root.indeterminate && !Theme.reducedMotion && root.visible && Qt.application.state === Qt.ApplicationActive
+                // qmllint enable missing-property
                 from: -fill.width
                 to: fill.parent.width
                 duration: Theme.metrics.slowMs * 4

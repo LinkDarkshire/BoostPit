@@ -145,6 +145,7 @@ class AppBridge(QObject):
         pendingChangesChanged (Signal): The unapplied change count changed.
         profilesChanged (Signal): The profile list or the active profile changed.
         busyChanged (Signal): The busy flag changed.
+        activityRunningChanged (Signal): The activityRunning flag changed.
         applyRequested (Signal): The user pressed Apply.
         saveAndLaunchRequested (Signal): The user pressed Save & Launch.
         profileChangeRequested (Signal): The user chose another profile (name).
@@ -155,6 +156,7 @@ class AppBridge(QObject):
     pendingChangesChanged = Signal()  # noqa: N815
     profilesChanged = Signal()  # noqa: N815
     busyChanged = Signal()  # noqa: N815
+    activityRunningChanged = Signal()  # noqa: N815
     applyRequested = Signal()  # noqa: N815
     saveAndLaunchRequested = Signal()  # noqa: N815
     profileChangeRequested = Signal(str)  # noqa: N815
@@ -183,6 +185,8 @@ class AppBridge(QObject):
         self._profiles: list[str] = []
         self._active = ""
         self._busy = False
+        self._activities: dict[str, int] = {}
+        self._activity_running = False
         self._handle_apply: Callable[[], None] | None = None
         self._handle_save_launch: Callable[[], None] | None = None
 
@@ -287,6 +291,24 @@ class AppBridge(QObject):
         return self._busy
 
     busy = Property(bool, _get_busy, notify=busyChanged)
+
+    def _get_activity_running(self) -> bool:
+        """
+        Function: AppBridge._get_activity_running
+        Description: Getter of activityRunning.
+
+        Args:
+            None
+
+        Returns:
+            bool: True while a registered background activity (update check, download,
+            installation) runs; it drives the header animation, not the button lock.
+        """
+        return self._activity_running
+
+    activityRunning = Property(  # noqa: N815
+        bool, _get_activity_running, notify=activityRunningChanged
+    )
 
     # ----- slots ------------------------------------------------------
 
@@ -532,7 +554,7 @@ class AppBridge(QObject):
     def set_busy(self, busy: bool) -> None:
         """
         Function: AppBridge.set_busy
-        Description: Sets the busy flag.
+        Description: Sets the busy flag (apply or launch runs).
 
         Args:
             busy (bool): True while apply or launch runs.
@@ -543,6 +565,71 @@ class AppBridge(QObject):
         if busy != self._busy:
             self._busy = busy
             self.busyChanged.emit()
+
+    def begin_activity(self, name: str) -> None:
+        """
+        Function: AppBridge.begin_activity
+        Description: Registers a running background activity (update check, download,
+            installation). Activities are counted per name; activityRunning stays true
+            until every registration has ended. The button lock is not affected.
+
+        Args:
+            name (str): Name of the activity.
+
+        Returns:
+            None
+        """
+        self._activities[name] = self._activities.get(name, 0) + 1
+        self._update_activity()
+
+    def end_activity(self, name: str) -> None:
+        """
+        Function: AppBridge.end_activity
+        Description: Ends one registration of a background activity; unknown names are
+            ignored.
+
+        Args:
+            name (str): Name given to begin_activity.
+
+        Returns:
+            None
+        """
+        count = self._activities.get(name, 0) - 1
+        if count > 0:
+            self._activities[name] = count
+        else:
+            self._activities.pop(name, None)
+        self._update_activity()
+
+    def is_activity_running(self, name: str) -> bool:
+        """
+        Function: AppBridge.is_activity_running
+        Description: Tells whether an activity of that name is registered.
+
+        Args:
+            name (str): Name of the activity.
+
+        Returns:
+            bool: True if at least one registration is open.
+        """
+        return name in self._activities
+
+    def _update_activity(self) -> None:
+        """
+        Function: AppBridge._update_activity
+        Description: Derives activityRunning from the registrations and notifies QML on a
+            change.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        running = bool(self._activities)
+        if running != self._activity_running:
+            self._activity_running = running
+            self.activityRunningChanged.emit()
 
     def _report(self, title: str, text: str, details: str) -> None:
         """

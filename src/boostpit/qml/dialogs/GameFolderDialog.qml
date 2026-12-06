@@ -23,6 +23,8 @@ CpDialog {
     property int selectedIndex: -1
     // True while the folder chooser fills the mod folder field instead of choosing the game.
     property bool pickingMods: false
+    // True while the "New folder..." name row is shown.
+    property bool creatingFolder: false
 
     function titleFor(stage: string): string {
         switch (stage) {
@@ -88,6 +90,18 @@ CpDialog {
             root.close();
     }
 
+    // Creates the named folder inside the folder of the mod field (checks: FirstRun controller).
+    function createFolder(): void {
+        if (!root.controller)
+            return;
+        const made = root.controller.createModsSubfolder(modsField.text, newFolderField.text);
+        if (made !== "") {
+            modsField.text = made;
+            newFolderField.text = "";
+            root.creatingFolder = false;
+        }
+    }
+
     function openPicker(forMods: bool): void {
         root.pickingMods = forMods;
         picker.open();
@@ -102,6 +116,7 @@ CpDialog {
 
     onStageChanged: {
         root.selectedIndex = -1;
+        root.creatingFolder = false;
         Qt.callLater(root.sync);
     }
     onConfirmingChanged: Qt.callLater(root.sync)
@@ -190,6 +205,38 @@ CpDialog {
             objectName: "browseMods"
             text: qsTr("Browse...")
             onClicked: root.openPicker(true)
+        }
+    }
+
+    CpButton {
+        objectName: "newFolderButton"
+        visible: root.stage === "mods" && !root.confirming
+        text: qsTr("New folder...")
+        variant: "secondary"
+        onClicked: root.creatingFolder = !root.creatingFolder
+    }
+
+    Row {
+        objectName: "newFolderRow"
+        visible: root.stage === "mods" && !root.confirming && root.creatingFolder
+        width: parent.width
+        spacing: Theme.metrics.spaceS
+
+        CpTextField {
+            id: newFolderField
+
+            objectName: "newFolderField"
+            width: parent.width - createButton.width - parent.spacing
+            placeholderText: qsTr("Name of the new folder")
+            onAccepted: root.createFolder()
+        }
+
+        CpButton {
+            id: createButton
+
+            objectName: "createFolderButton"
+            text: qsTr("Create")
+            onClicked: root.createFolder()
         }
     }
 

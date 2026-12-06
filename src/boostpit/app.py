@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Final
 from PySide6.QtCore import QCoreApplication, QObject, QThread, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from boostpit import perf
 from boostpit.constants import APP_NAME
 from boostpit.paths import AppPaths
 from boostpit.platform.qt_args import qt_argv
@@ -540,6 +541,7 @@ def _run_primary(
 
     configure_application(app)
     result = load_config(paths.config_file)
+    perf.mark("config_loaded")
     if result.status in (LoadStatus.CORRUPT_BACKED_UP, LoadStatus.CORRUPT_NOT_BACKED_UP):
         notify_corrupt_config(result)
     config = apply_defaults(dict(result.config))
@@ -588,8 +590,11 @@ def run(argv: list[str], paths: AppPaths, started_at: float) -> int:
     from boostpit.platform.single_instance import SingleInstance
     from boostpit.ui.i18n import install_translator
 
+    perf.configure(os.environ, paths.state_dir)
+    perf.mark("imports_done")
     existing = QApplication.instance()
     app = existing if isinstance(existing, QApplication) else QApplication(qt_argv(argv))
+    perf.mark("qapp_created")
     install_translator(app)
     url = url_from_argv(argv)
     instance = SingleInstance()
@@ -637,6 +642,7 @@ def main(argv: list[str] | None = None) -> int:
     install_excepthook()
     if qml_requested():
         return run(args, paths, started_at)
+    perf.configure(os.environ, paths.state_dir)
     if QApplication.instance() is None:
         QApplication(qt_argv(args))
     from boostpit.legacy.main_legacy import main as legacy_main
