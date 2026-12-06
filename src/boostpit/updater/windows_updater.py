@@ -194,17 +194,33 @@ class Updater:
             self.signals.error.emit(str(e))
 
     def _find_release_asset(self):
-        is_windows = platform.system() == "Windows"
-        available_assets = self.remote_version_info.get('assets', [])
-        if not available_assets:
-            return None
+        """
+        Function: Updater._find_release_asset
+        Description: Selects the download asset strictly by the application naming
+            scheme of the platform and the version of the release tag
+            (app_update._platform_asset_re, full match). Any other asset is ignored.
 
-        for asset in available_assets:
-            asset_name = asset.get('name', '').lower()
-            if not asset_name.endswith('.zip'):
-                continue
-            is_linux_asset = 'linux' in asset_name
-            if (is_windows and not is_linux_asset) or (not is_windows and is_linux_asset):
+        Args:
+            None
+
+        Returns:
+            dict | None: The matching asset object, or None if there is none or the
+                tag is missing or invalid.
+        """
+        info = self.remote_version_info
+        tag = info.get('tag_name')
+        if not isinstance(tag, str) or not app_update._TAG_RE.fullmatch(tag):
+            return None
+        assets = info.get('assets')
+        if not isinstance(assets, list):
+            return None
+        pattern = app_update._platform_asset_re(tag[1:] if tag[:1] in "vV" else tag)
+        for asset in assets:
+            if (
+                isinstance(asset, dict)
+                and isinstance(asset.get('name'), str)
+                and pattern.fullmatch(asset['name']) is not None
+            ):
                 return asset
         return None
 
