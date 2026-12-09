@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections import OrderedDict
 from pathlib import Path
 from typing import Final
 from urllib.parse import parse_qs
@@ -20,6 +21,7 @@ _LOG = logging.getLogger(__name__)
 DEFAULT_ICON_SIZE: Final = 24
 MAX_ICON_SIZE: Final = 256
 MAX_CACHE_ENTRIES: Final = 256
+MAX_ICON_CACHE_BYTES: Final = 4 * 1024 * 1024
 _COLOR_RE: Final = re.compile(r"[0-9A-Fa-f]{6}")
 _NAME_RE: Final = re.compile(r"[a-z0-9][a-z0-9-]*")
 
@@ -66,7 +68,9 @@ class IconProvider(QQuickImageProvider):
     Attributes:
         _directory (Path): Icon directory.
         _svg_cache (dict[str, str]): Raw SVG text per icon name.
-        _image_cache (dict[tuple[str, str, int, int], QImage]): Rendered images.
+        _image_cache (OrderedDict[tuple[str, str, int, int], QImage]): Rendered images in LRU
+            order, limited by entry count and by MAX_ICON_CACHE_BYTES.
+        _image_bytes (int): Sum of the sizes of the cached images in bytes.
     """
 
     def __init__(self, directory: Path | None = None) -> None:
@@ -81,7 +85,8 @@ class IconProvider(QQuickImageProvider):
         self._directory = directory if directory is not None else icons_dir()
         self._names = ICON_NAMES if directory is None else _discover_icon_names(directory)
         self._svg_cache: dict[str, str] = {}
-        self._image_cache: dict[tuple[str, str, int, int], QImage] = {}
+        self._image_cache: OrderedDict[tuple[str, str, int, int], QImage] = OrderedDict()
+        self._image_bytes = 0
 
     def requestImage(  # noqa: N802 - Qt override
         self,
@@ -110,15 +115,35 @@ class IconProvider(QQuickImageProvider):
         key = (name, color, width, height)
         cached = self._image_cache.get(key)
         if cached is not None:
+            self._image_cache.move_to_end(key)
             return cached
         svg = self._load_svg(name)
         if svg is None:
             return self._empty()
         image = self._render(svg.replace("currentColor", f"#{color}"), width, height, name)
-        if len(self._image_cache) >= MAX_CACHE_ENTRIES:
-            self._image_cache.pop(next(iter(self._image_cache)))
-        self._image_cache[key] = image
+        self._remember(key, image)
         return image
+
+    def _remember(self, key: tuple[str, str, int, int], image: QImage) -> None:
+        """
+        Function: IconProvider._remember
+        Description: Adds a rendered image to the cache and evicts the least recently used
+            images while the entry count or the byte limit is exceeded.
+
+        Args:
+            key (tuple[str, str, int, int]): Name, color, width and height.
+            image (QImage): The rendered image.
+
+        Returns:
+            None
+        """
+        self._image_cache[key] = image
+        self._image_bytes += image.sizeInBytes()
+        while len(self._image_cache) > 1 and (
+            len(self._image_cache) > MAX_CACHE_ENTRIES or self._image_bytes > MAX_ICON_CACHE_BYTES
+        ):
+            _old_key, old = self._image_cache.popitem(last=False)
+            self._image_bytes -= old.sizeInBytes()
 
     @staticmethod
     def parse_id(image_id: str) -> tuple[str, str]:

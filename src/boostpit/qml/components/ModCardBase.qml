@@ -39,6 +39,11 @@ Control {
     implicitWidth: Theme.metrics.cardMinW
     implicitHeight: Theme.metrics.cardH
     padding: 0
+    // Pooled delegates give their preview image back; reused ones request it again (T-112).
+    GridView.onPooled: root.preview.pool()
+    GridView.onReused: root.preview.reuse()
+    ListView.onPooled: root.preview.pool()
+    ListView.onReused: root.preview.reuse()
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     scale: root.isHover && !Theme.reducedMotion ? 1.02 : 1

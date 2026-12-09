@@ -100,6 +100,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
         reuseItems: true
+        // One screen height of look-ahead (NFA-57); bound to the view's own height (never negative).
+        cacheBuffer: Math.max(0, Math.round(grid.height))
         model: Browser.model
         visible: Browser.state !== "empty" && Browser.state !== "error" && Browser.state !== "offline"
 

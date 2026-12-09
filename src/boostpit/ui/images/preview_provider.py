@@ -22,6 +22,7 @@ import threading
 import time
 from collections import OrderedDict, deque
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 from urllib.parse import parse_qs
@@ -30,6 +31,7 @@ from PySide6.QtCore import QObject, QSize, QTimer, Signal, Slot
 from PySide6.QtGui import QImage
 from PySide6.QtQuick import QQuickImageProvider
 
+from boostpit import perf
 from boostpit.core.previews import (
     MAX_PREVIEW_BYTES,
     PreviewSource,
@@ -46,17 +48,43 @@ _LOG = logging.getLogger(__name__)
 
 IMAGE_TTL: Final = 7 * 24 * 60 * 60
 MAX_IMAGE_WORKERS: Final = 6
-MAX_CACHE_BYTES: Final = 128 * 1024 * 1024
+MAX_CACHE_BYTES: Final = 60 * 1024 * 1024
 MAX_DELIVERIES_PER_TICK: Final = 4
 PUMP_INTERVAL_MS: Final = 20
 FAILED_RETRY_S: Final = 30.0
 DEFAULT_SIZE: Final = QSize(530, 298)
 MAX_TARGET_EDGE: Final = 4096
+MAX_PREVIEW_EDGE: Final = 1024
 DRAIN_TIMEOUT_MS: Final = 1000
 URL_PREFIX: Final = "image://preview/"
 _REF_RE = re.compile(r"(Mod|Sound|Wip):([1-9][0-9]{0,11})")
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_-]+")
 _KINDS: Final = ("local", "remote", "gb")
+_GROUP_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+
+
+@dataclass(frozen=True)
+class GroupLimit:
+    """
+    Class: GroupLimit
+    Description: Limits of one image group (key prefix such as "gallery/"); the group's images
+        also count into the global budget.
+
+    Attributes:
+        max_bytes (int): Most bytes the group may hold (0 means no group limit).
+        max_edge (int): Longest edge in pixels that images of the group may be decoded to.
+    """
+
+    max_bytes: int = 0
+    max_edge: int = MAX_PREVIEW_EDGE
+
+
+# Limits per group prefix. Groups that are not listed use the default (no byte limit, edge
+# MAX_PREVIEW_EDGE), so every page can use its own prefix ("installed/", "browse/", ...).
+GROUP_LIMITS: Final[dict[str, GroupLimit]] = {
+    "gallery/": GroupLimit(max_bytes=24 * 1024 * 1024, max_edge=MAX_TARGET_EDGE),
+}
+_DEFAULT_GROUP_LIMIT: Final = GroupLimit()
 # Process-wide revision counter: a URL is never reused, not even by another engine, so Qt's
 # global pixmap cache cannot return a stale image for it.
 _REVISIONS = itertools.count(1)
@@ -72,7 +100,95 @@ class PreviewCancelled(Exception):  # noqa: N818 - internal control flow marker
     """
 
 
-def preview_url(source: PreviewSource, mode: Literal["cover", "contain"] = "cover") -> str:
+def split_group(image_id: str) -> tuple[str, str]:
+    """
+    Function: split_group
+    Description: Splits the optional group prefix ("gallery/") from an image id.
+
+    Args:
+        image_id (str): "[<group>/]<kind>/<base64>[?...]".
+
+    Returns:
+        tuple[str, str]: Group prefix including the slash ("" if none) and the remaining id.
+    """
+    head, sep, rest = image_id.partition("/")
+    if sep and head not in _KINDS and _GROUP_RE.fullmatch(head) is not None:
+        return head + "/", rest
+    return "", image_id
+
+
+def group_of(key: str) -> str:
+    """
+    Function: group_of
+    Description: Returns the group prefix of a cache key.
+
+    Args:
+        key (str): Cache key.
+
+    Returns:
+        str: Group prefix including the slash, or "" for keys without a group.
+    """
+    return split_group(key)[0]
+
+
+def group_limit(group: str) -> GroupLimit:
+    """
+    Function: group_limit
+    Description: Looks up the limits of a group.
+
+    Args:
+        group (str): Group prefix including the slash, or "".
+
+    Returns:
+        GroupLimit: The configured limits, or the default limits for unknown groups.
+    """
+    return GROUP_LIMITS.get(group, _DEFAULT_GROUP_LIMIT)
+
+
+def _is_local_key(key: str) -> bool:
+    """
+    Function: _is_local_key
+    Description: Tells whether a cache key (with or without group) addresses a local image.
+
+    Args:
+        key (str): Cache key.
+
+    Returns:
+        bool: True for keys of kind "local".
+    """
+    return split_group(key)[1].startswith("local/")
+
+
+def clamp_target(width: int, height: int, group: str) -> QSize:
+    """
+    Function: clamp_target
+    Description: Computes the decode size of a request: invalid sizes become DEFAULT_SIZE and the
+        long edge is limited to the group's maximum (1024 px for previews, 4096 px for
+        galleries) while keeping the aspect ratio.
+
+    Args:
+        width (int): Requested width in pixels.
+        height (int): Requested height in pixels.
+        group (str): Group prefix of the key ("" if none).
+
+    Returns:
+        QSize: The size to decode to.
+    """
+    if width <= 0 or height <= 0:
+        return QSize(DEFAULT_SIZE)
+    limit = group_limit(group).max_edge
+    longest = max(width, height)
+    if longest > limit:
+        width = max(1, width * limit // longest)
+        height = max(1, height * limit // longest)
+    return QSize(width, height)
+
+
+def preview_url(
+    source: PreviewSource,
+    mode: Literal["cover", "contain"] = "cover",
+    group: str = "",
+) -> str:
     """
     Function: preview_url
     Description: Builds the QML image source URL for a preview source.
@@ -80,15 +196,17 @@ def preview_url(source: PreviewSource, mode: Literal["cover", "contain"] = "cove
     Args:
         source (PreviewSource): The preview source.
         mode (Literal["cover", "contain"]): Scaling mode. Defaults to "cover".
+        group (str): Optional group prefix with trailing slash, for example "gallery/".
 
     Returns:
-        str: "image://preview/<kind>/<urlsafe-base64(location)>", or "" for kind "none".
+        str: "image://preview/[<group>]<kind>/<urlsafe-base64(location)>", or "" for kind
+            "none".
     """
     if source.kind not in _KINDS or not source.location:
         return ""
     token = base64.urlsafe_b64encode(source.location.encode("utf-8")).decode("ascii").rstrip("=")
     suffix = "?mode=contain" if mode == "contain" else ""
-    return f"{URL_PREFIX}{source.kind}/{token}{suffix}"
+    return f"{URL_PREFIX}{group}{source.kind}/{token}{suffix}"
 
 
 def parse_preview_id(image_id: str) -> tuple[PreviewSource, Literal["cover", "contain"]]:
@@ -98,7 +216,7 @@ def parse_preview_id(image_id: str) -> tuple[PreviewSource, Literal["cover", "co
         ignored).
 
     Args:
-        image_id (str): "<kind>/<base64>[?mode=contain][&rev=<n>]".
+        image_id (str): "[<group>/]<kind>/<base64>[?mode=contain][&rev=<n>]".
 
     Returns:
         tuple[PreviewSource, Literal["cover", "contain"]]: Source (empty seed) and mode.
@@ -107,7 +225,7 @@ def parse_preview_id(image_id: str) -> tuple[PreviewSource, Literal["cover", "co
         ImageDecodeError: If the id is malformed.
     """
     path, _, query = image_id.partition("?")
-    kind, _, token = path.partition("/")
+    kind, _, token = split_group(path)[1].partition("/")
     if kind not in _KINDS or _TOKEN_RE.fullmatch(token) is None:
         raise ImageDecodeError("Malformed preview id")
     try:
@@ -220,6 +338,7 @@ class PreviewStore(QObject):
         preload_image_plugins()
         self._max_workers = max(1, workers)
         self._max_cache_bytes = max_cache_bytes
+        self._budget_warned = False
         # Thread-shared state (guarded by _cond).
         self._cond = threading.Condition()
         self._queue: deque[_Job] = deque()
@@ -275,12 +394,8 @@ class PreviewStore(QObject):
             del self._failed[key]
         job = self._jobs.get(key)
         if job is None or job.cancel.is_set():
-            size = (
-                QSize(min(width, MAX_TARGET_EDGE), min(height, MAX_TARGET_EDGE))
-                if width > 0 and height > 0
-                else DEFAULT_SIZE
-            )
-            if key.startswith("local/"):
+            size = clamp_target(width, height, group_of(key))
+            if _is_local_key(key):
                 self._sizes[key] = size
             self._enqueue(_Job(key, size))
         return ""
@@ -317,6 +432,54 @@ class PreviewStore(QObject):
             job.cancel.set()
             with self._cond, contextlib.suppress(ValueError):
                 self._queue.remove(job)
+
+    @Slot(str)
+    def releaseGroup(self, prefix: str) -> None:  # noqa: N802 - QML-facing slot name
+        """
+        Function: PreviewStore.releaseGroup
+        Description: Frees every image of a group at once (for example "gallery/" when the
+            detail view closes): cached images are dropped, queued jobs are removed, running
+            jobs are cancelled and the wanted entries of the group are forgotten.
+
+        Args:
+            prefix (str): Group prefix with trailing slash, for example "gallery/". An empty
+                prefix is ignored (it would match every image).
+
+        Returns:
+            None
+        """
+        if not prefix:
+            return
+        for key in [k for k in self._images if k.startswith(prefix)]:
+            self._bytes -= self._images.pop(key).sizeInBytes()
+        for key in [k for k in self._wanted if k.startswith(prefix)]:
+            del self._wanted[key]
+        for key in [k for k in self._jobs if k.startswith(prefix)]:
+            job = self._jobs.pop(key)
+            job.cancel.set()
+            with self._cond, contextlib.suppress(ValueError):
+                self._queue.remove(job)
+        for key in [k for k in self._sizes if k.startswith(prefix)]:
+            del self._sizes[key]
+        self._reloading = {k for k in self._reloading if not k.startswith(prefix)}
+        for key in [k for k in self._rev if k.startswith(prefix)]:
+            del self._rev[key]
+
+    def set_budget(self, max_bytes: int) -> None:
+        """
+        Function: PreviewStore.set_budget
+        Description: Changes the size limit of the in-memory cache and evicts at once down to
+            the new limit (images that are shown stay).
+
+        Args:
+            max_bytes (int): New limit in bytes.
+
+        Returns:
+            None
+        """
+        self._max_cache_bytes = max(0, max_bytes)
+        self._budget_warned = False
+        self._evict(None)
 
     def lookup(self, image_id: str) -> QImage:
         """
@@ -446,14 +609,61 @@ class PreviewStore(QObject):
         self._images[key] = image
         self._bytes += image.sizeInBytes()
         self._rev[key] = next(_REVISIONS)
-        # Images that are still wanted (shown) are never evicted.
+        if perf.active_settings().enabled:
+            perf.recorder().event(
+                "image_decoded",
+                key=key,
+                w=image.width(),
+                h=image.height(),
+                bytes=image.sizeInBytes(),
+            )
+        self._evict(key)
+
+    def _evict(self, keep: str | None) -> None:
+        """
+        Function: PreviewStore._evict
+        Description: Evicts the least recently used images that are not shown until the group
+            limits and the global budget hold. Images that are shown are never evicted; if they
+            alone exceed the budget, one warning per session (and a measurement event) is
+            written.
+
+        Args:
+            keep (str | None): Key that was just stored and must stay, or None.
+
+        Returns:
+            None
+        """
+        for group, limit in GROUP_LIMITS.items():
+            if limit.max_bytes <= 0:
+                continue
+            used = sum(i.sizeInBytes() for k, i in self._images.items() if k.startswith(group))
+            for old_key in list(self._images):
+                if used <= limit.max_bytes:
+                    break
+                if old_key == keep or old_key in self._wanted or not old_key.startswith(group):
+                    continue
+                size = self._images.pop(old_key).sizeInBytes()
+                self._bytes -= size
+                used -= size
+                self._rev.pop(old_key, None)
         for old_key in list(self._images):
             if self._bytes <= self._max_cache_bytes:
                 break
-            if old_key == key or old_key in self._wanted:
+            if old_key == keep or old_key in self._wanted:
                 continue
             self._bytes -= self._images.pop(old_key).sizeInBytes()
             self._rev.pop(old_key, None)
+        if self._bytes > self._max_cache_bytes and not self._budget_warned:
+            self._budget_warned = True
+            _LOG.warning(
+                "Displayed images exceed the image budget: %d bytes > %d bytes",
+                self._bytes,
+                self._max_cache_bytes,
+            )
+            if perf.active_settings().enabled:
+                perf.recorder().event(
+                    "image_budget_exceeded", bytes=self._bytes, limit=self._max_cache_bytes
+                )
 
     # ----- worker threads ----------------------------------------------
 
@@ -530,22 +740,21 @@ class PreviewStore(QObject):
         Returns:
             None
         """
-        prefix = "local/"
-        for key in [k for k in self._images if k.startswith(prefix)]:
+        for key in [k for k in self._images if _is_local_key(k)]:
             self._bytes -= self._images.pop(key).sizeInBytes()
             self._rev.pop(key, None)
-        for key in [k for k in self._failed if k.startswith(prefix)]:
+        for key in [k for k in self._failed if _is_local_key(k)]:
             del self._failed[key]
-        for key in [k for k in self._jobs if k.startswith(prefix)]:
+        for key in [k for k in self._jobs if _is_local_key(k)]:
             job = self._jobs.pop(key)
             job.cancel.set()
             with self._cond, contextlib.suppress(ValueError):
                 self._queue.remove(job)
-        for key in [k for k in self._sizes if k.startswith(prefix) and k not in self._wanted]:
+        for key in [k for k in self._sizes if _is_local_key(k) and k not in self._wanted]:
             del self._sizes[key]
         # Images that are still shown are requested again (from the new folder); QML gets
         # ready() when they arrive, or keeps the placeholder if the new folder has no such file.
-        for key in [k for k in self._wanted if k.startswith(prefix)]:
+        for key in [k for k in self._wanted if _is_local_key(k)]:
             self._reloading.add(key)
             for source in list(self._wanted.get(key, {})):
                 self.ready.emit(source, "")  # show the placeholder until the new image arrives

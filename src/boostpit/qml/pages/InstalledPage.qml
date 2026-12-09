@@ -128,6 +128,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
         reuseItems: true
+        // Local previews decode in milliseconds: fixed 320 px look-ahead keeps idle RSS low (ADR-050).
+        cacheBuffer: 320
         model: Installed.model
         visible: root.gridMode && Installed.state === "ready"
 
