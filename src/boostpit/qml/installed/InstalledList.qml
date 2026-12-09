@@ -27,8 +27,8 @@ ListView {
     boundsBehavior: Flickable.StopAtBounds
     flickableDirection: Flickable.VerticalFlick
     reuseItems: false
-    // Local previews decode in milliseconds: fixed 320 px look-ahead keeps idle RSS low (ADR-050).
-    cacheBuffer: 320
+    // Local previews decode in milliseconds: look-ahead 0 / 320 px / one screen height per profile (ADR-050 addendum, S2).
+    cacheBuffer: App.profile.preloadScreens <= 0 ? 0 : (App.profile.preloadScreens === 1 ? 320 : Math.max(0, Math.round(height)))
     model: Installed.model
     leftMargin: Theme.metrics.spaceL
     rightMargin: Theme.metrics.spaceL

@@ -469,7 +469,8 @@ class PreviewStore(QObject):
         """
         Function: PreviewStore.set_budget
         Description: Changes the size limit of the in-memory cache and evicts at once down to
-            the new limit (images that are shown stay).
+            the new limit (images that are shown stay). The "budget exceeded" warning stays
+            once per session: a limit change does not re-arm it.
 
         Args:
             max_bytes (int): New limit in bytes.
@@ -478,8 +479,23 @@ class PreviewStore(QObject):
             None
         """
         self._max_cache_bytes = max(0, max_bytes)
-        self._budget_warned = False
         self._evict(None)
+
+    def set_workers(self, count: int) -> None:
+        """
+        Function: PreviewStore.set_workers
+        Description: Changes the number of loader threads (profile switch S5). Running jobs are
+            never cancelled; new jobs start only while fewer jobs than the limit are running.
+
+        Args:
+            count (int): New limit; values below 1 count as 1.
+
+        Returns:
+            None
+        """
+        with self._cond:
+            self._max_workers = max(1, count)
+            self._cond.notify_all()
 
     def lookup(self, image_id: str) -> QImage:
         """
@@ -681,7 +697,7 @@ class PreviewStore(QObject):
         """
         while True:
             with self._cond:
-                while not self._queue and not self._closed:
+                while (not self._queue or self._running >= self._max_workers) and not self._closed:
                     self._cond.wait()
                 if self._closed:
                     return

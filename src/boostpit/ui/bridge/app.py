@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Sequence
-from typing import Final
+from typing import Any, Final
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Property, QCoreApplication, QObject, QUrl, Signal, Slot
@@ -19,6 +19,14 @@ from boostpit.constants import (
     SOURCE_URL,
     UPSTREAM_NAME,
     UPSTREAM_URL,
+)
+from boostpit.core.perf_profile import (
+    ProfileName,
+    ResolvedProfile,
+    choose_profile,
+    resolve,
+    set_switch,
+    to_qml_map,
 )
 from boostpit.core.previews import PreviewSource
 from boostpit.errors import BoostPitError, LaunchError
@@ -149,6 +157,7 @@ class AppBridge(QObject):
         applyRequested (Signal): The user pressed Apply.
         saveAndLaunchRequested (Signal): The user pressed Save & Launch.
         profileChangeRequested (Signal): The user chose another profile (name).
+        profileChanged (Signal): The performance profile (Profile map) changed.
     """
 
     currentTabChanged = Signal()  # noqa: N815
@@ -160,6 +169,7 @@ class AppBridge(QObject):
     applyRequested = Signal()  # noqa: N815
     saveAndLaunchRequested = Signal()  # noqa: N815
     profileChangeRequested = Signal(str)  # noqa: N815
+    profileChanged = Signal()  # noqa: N815
 
     def __init__(
         self,
@@ -189,6 +199,11 @@ class AppBridge(QObject):
         self._activity_running = False
         self._handle_apply: Callable[[], None] | None = None
         self._handle_save_launch: Callable[[], None] | None = None
+        self._perf_cfg: dict[str, Any] | None = None
+        self._perf_save: Callable[[], None] | None = None
+        self._perf_deck = False
+        self._perf: ResolvedProfile = resolve({}, steam_deck=False)
+        self._perf_map: dict[str, Any] = to_qml_map(self._perf)
 
     # ----- properties -------------------------------------------------
 
@@ -309,6 +324,37 @@ class AppBridge(QObject):
     activityRunning = Property(  # noqa: N815
         bool, _get_activity_running, notify=activityRunningChanged
     )
+
+    def _get_perf_map(self) -> dict[str, Any]:
+        """
+        Function: AppBridge._get_perf_map
+        Description: Getter of profile (QML: App.profile; lowercase because QML
+            property names may not start with an upper case letter).
+
+        Args:
+            None
+
+        Returns:
+            dict[str, Any]: The performance profile as camelCase map (name, autoSelected,
+            animations, reducedMotion, preloadScreens, imageCacheMb, ...).
+        """
+        return self._perf_map
+
+    profile = Property("QVariantMap", _get_perf_map, notify=profileChanged)  # type: ignore[arg-type]
+
+    @property
+    def performance(self) -> ResolvedProfile:
+        """
+        Function: AppBridge.performance
+        Description: Returns the effective performance profile for Python consumers.
+
+        Args:
+            None
+
+        Returns:
+            ResolvedProfile: The current profile.
+        """
+        return self._perf
 
     # ----- slots ------------------------------------------------------
 
@@ -495,6 +541,111 @@ class AppBridge(QObject):
         """
         self._handle_apply = apply
         self._handle_save_launch = save_and_launch
+
+    def attach_performance(
+        self, cfg: dict[str, Any], save: Callable[[], None], *, steam_deck: bool
+    ) -> ResolvedProfile:
+        """
+        Function: AppBridge.attach_performance
+        Description: Connects the bridge to the configuration and resolves the profile
+            (FA-88 detection result is passed in). Emits profileChanged.
+
+        Args:
+            cfg (dict[str, Any]): Live configuration (changed on user choices).
+            save (Callable[[], None]): Persists the configuration.
+            steam_deck (bool): Whether a Steam Deck was detected.
+
+        Returns:
+            ResolvedProfile: The effective profile.
+        """
+        self._perf_cfg = cfg
+        self._perf_save = save
+        self._perf_deck = steam_deck
+        return self._publish(resolve(cfg, steam_deck=steam_deck))
+
+    def _publish(self, profile: ResolvedProfile) -> ResolvedProfile:
+        """
+        Function: AppBridge._publish
+        Description: Stores a profile, refreshes the QML map and notifies listeners.
+
+        Args:
+            profile (ResolvedProfile): The new effective profile.
+
+        Returns:
+            ResolvedProfile: The same profile.
+        """
+        self._perf = profile
+        self._perf_map = to_qml_map(profile)
+        self.profileChanged.emit()
+        return profile
+
+    def _persist_perf(self) -> None:
+        """
+        Function: AppBridge._persist_perf
+        Description: Saves the configuration after a user choice; failures are logged only
+            (the new profile stays active for this session).
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        if self._perf_save is None:
+            return
+        try:
+            self._perf_save()
+        except (OSError, BoostPitError):
+            _LOG.warning("Could not save the performance profile", exc_info=True)
+
+    @Slot(str)
+    def chooseProfile(self, name: str) -> None:  # noqa: N802
+        """
+        Function: AppBridge.chooseProfile
+        Description: Applies a preset (light, balanced, full), saves it and switches every
+            consumer live (FA-86, FA-89).
+
+        Args:
+            name (str): Profile name; other values (including custom) are ignored.
+
+        Returns:
+            None
+        """
+        if self._perf_cfg is None:
+            return
+        try:
+            profile = choose_profile(self._perf_cfg, ProfileName(name))
+        except ValueError:
+            _LOG.warning("Ignoring invalid performance profile %r", name[:40])
+            return
+        self._publish(profile)
+        self._persist_perf()
+
+    @Slot(str, "QVariant")
+    def setProfileSwitch(self, key: str, value: Any) -> None:  # noqa: N802
+        """
+        Function: AppBridge.setProfileSwitch
+        Description: Changes one profile switch (the profile becomes custom if it then differs
+            from every preset), saves it and applies it live (FA-87, FA-89).
+
+        Args:
+            key (str): Switch name in snake_case, for example "animations".
+            value (Any): New value.
+
+        Returns:
+            None
+        """
+        if self._perf_cfg is None:
+            return
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)  # QML numbers arrive as double
+        try:
+            profile = set_switch(self._perf_cfg, key, value, steam_deck=self._perf_deck)
+        except ValueError:
+            _LOG.warning("Ignoring invalid performance switch %r", key[:40])
+            return
+        self._publish(profile)
+        self._persist_perf()
 
     def set_status(self, text: str) -> None:
         """

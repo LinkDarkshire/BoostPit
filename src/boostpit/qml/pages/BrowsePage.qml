@@ -100,8 +100,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
         reuseItems: true
-        // One screen height of look-ahead (NFA-57); bound to the view's own height (never negative).
-        cacheBuffer: Math.max(0, Math.round(grid.height))
+        // Look-ahead per profile (NFA-57, S2): 0 / 1 / 2 screen heights; bound to the view's own height.
+        cacheBuffer: Math.max(0, Math.round(grid.height * App.profile.preloadScreens))
         model: Browser.model
         visible: Browser.state !== "empty" && Browser.state !== "error" && Browser.state !== "offline"
 

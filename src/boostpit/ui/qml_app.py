@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QApplication
 
 from boostpit.config import save_config
 from boostpit.constants import APP_ID, APP_NAME
+from boostpit.core.perf_profile import MIB, is_steam_deck
 from boostpit.errors import UiLoadError
 from boostpit.gamebanana.api import GameBananaApi
 from boostpit.gamebanana.client import GameBananaClient
@@ -38,7 +39,12 @@ from boostpit.ui.bridge.dialogs import DialogsBridge
 from boostpit.ui.bridge.installed import Deployer, InstalledController
 from boostpit.ui.bridge.theme import ThemeBridge
 from boostpit.ui.first_run import FirstRunController
-from boostpit.ui.images.icon_provider import IconProvider, LogoProvider, logo_dir
+from boostpit.ui.images.icon_provider import (
+    MAX_ICON_CACHE_BYTES,
+    IconProvider,
+    LogoProvider,
+    logo_dir,
+)
 from boostpit.ui.images.preview_provider import PreviewProvider, PreviewStore
 from boostpit.ui.style.fonts import load_fonts
 from boostpit.ui.ui_ready import attach_measurement
@@ -337,6 +343,50 @@ def shutdown_engine(engine: QQmlApplicationEngine) -> None:
     # Otherwise refs (providers, bridges) are released when this function returns.
 
 
+def _bind_performance(
+    app_bridge: AppBridge, theme: ThemeBridge, store: PreviewStore, ctx: UiContext
+) -> None:
+    """
+    Function: _bind_performance
+    Description: Resolves the performance profile and connects its consumers so that a
+        profile change takes effect without restart (FA-89): image budget (S3, minus the icon
+        cache), loader threads (S5) and reduced motion (S1). The QML bindings (cacheBuffer,
+        effects) read App.Profile themselves.
+
+    Args:
+        app_bridge (AppBridge): Holds the profile and emits profileChanged.
+        theme (ThemeBridge): Receives reduced motion.
+        store (PreviewStore): Receives budget and thread limit.
+        ctx (UiContext): Provides the configuration and its path.
+
+    Returns:
+        None
+    """
+
+    def apply() -> None:
+        """
+        Function: _bind_performance.apply
+        Description: Pushes the current profile into the consumers.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        settings = app_bridge.performance.settings
+        store.set_budget(max(0, settings.image_cache_mb * MIB - MAX_ICON_CACHE_BYTES))
+        store.set_workers(settings.parallel_tasks)
+        theme.set_reduced_motion(settings.animations == "reduced")
+
+    app_bridge.profileChanged.connect(apply)
+    app_bridge.attach_performance(
+        ctx.config,
+        lambda: save_config(ctx.paths.config_file, ctx.config),
+        steam_deck=is_steam_deck(),
+    )
+
+
 def create_engine(
     app: QApplication | QGuiApplication,
     ctx: UiContext,
@@ -409,6 +459,7 @@ def create_engine(
         return Path(value) if value else None
 
     preview_store = PreviewStore(ctx.client, mods_dir, api=api)
+    _bind_performance(app_bridge, theme, preview_store, ctx)
     first_run = FirstRunController(
         ctx.paths, ctx.config, pool=ctx.pool, on_mods_folder_changed=preview_store.clear_local
     )
