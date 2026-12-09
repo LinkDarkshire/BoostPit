@@ -11,7 +11,7 @@ import "shell"
 ApplicationWindow {
     id: window
 
-    // Pages are created on first use.
+    // Pages are created on first use; Browse and Settings are built asynchronously.
     property var visited: [true, false, false]
 
     function syncCompact(): void {
@@ -95,6 +95,7 @@ ApplicationWindow {
 
                 objectName: "page_" + pageLoader.index
                 active: window.visited[pageLoader.index]
+                asynchronous: pageLoader.index > 0
                 source: pageLoader.modelData
             }
         }
@@ -129,8 +130,30 @@ ApplicationWindow {
         objectName: "dialogHost"
     }
 
-    GameFolderDialog {
-        objectName: "gameFolderDialog"
-        controller: FirstRun
+    // The setup dialog is created when the first run needs it (never on a normal start) and
+    // stays loaded afterwards.
+    Loader {
+        id: gameFolderLoader
+
+        // Latched: set once the setup is needed, never reset.
+        property bool needed: false
+
+        objectName: "gameFolderLoader"
+        Component.onCompleted: gameFolderLoader.needed = FirstRun.active
+        active: gameFolderLoader.needed
+
+        Connections {
+            target: FirstRun
+
+            function onStageChanged(): void {
+                if (FirstRun.active)
+                    gameFolderLoader.needed = true;
+            }
+        }
+
+        sourceComponent: GameFolderDialog {
+            objectName: "gameFolderDialog"
+            controller: FirstRun
+        }
     }
 }

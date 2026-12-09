@@ -13,15 +13,17 @@ import tempfile
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import requests
 
 from boostpit.core.installer import InstallResult, check_gb_item, install_gb_file
 from boostpit.errors import InstallError
-from boostpit.gamebanana.downloader import DownloadProgress, download_file
 from boostpit.gamebanana.models import BROWSABLE_TYPES, GBItemDetail
 from boostpit.gamebanana.oneclick import parse_gb_page_url
+
+if TYPE_CHECKING:
+    from boostpit.gamebanana.downloader import DownloadProgress
 
 ARCHIVE_NAME = "download.bin"
 _FILE_URL_RE = re.compile(r"/(?:mmdl|dl)/(\d+)(?:[,/?#]|$)")
@@ -50,6 +52,43 @@ class ItemApi(Protocol):
             GBItemDetail: The parsed detail.
         """
         ...
+
+
+def download_file(
+    session: requests.Session,
+    url: str,
+    dest: Path,
+    *,
+    progress: Callable[[DownloadProgress], None] | None = None,
+    cancel: threading.Event | None = None,
+    expected_md5: str | None = None,
+) -> Path:
+    """
+    Function: download_file
+    Description: Lazy forwarder to ``boostpit.gamebanana.downloader.download_file``.
+        The downloader module is imported on the first download only, so it stays
+        out of the start path (ARCHITEKTUR 16.9).
+
+    Args:
+        session (requests.Session): HTTP session to use.
+        url (str): Download URL (https, GameBanana host).
+        dest (Path): Final file path; parent folders are created.
+        progress (Callable[[DownloadProgress], None] | None): Progress callback.
+        cancel (threading.Event | None): Set to abort the download.
+        expected_md5 (str | None): MD5 hex digest to verify, or None.
+
+    Returns:
+        Path: The downloaded file (dest).
+
+    Raises:
+        DownloadError: On any download failure (see the downloader).
+        DownloadCancelled: If cancellation was requested.
+    """
+    from boostpit.gamebanana import downloader
+
+    return downloader.download_file(
+        session, url, dest, progress=progress, cancel=cancel, expected_md5=expected_md5
+    )
 
 
 def resolve_item_ref(item_data: Mapping[str, Any], *hint_urls: str | None) -> tuple[str, int]:

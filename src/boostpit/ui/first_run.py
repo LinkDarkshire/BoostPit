@@ -582,6 +582,24 @@ class FirstRunController(QObject):
         self._set_message(_tr("Please choose the game folder yourself."))
         self._set_stage(STAGE_MANUAL)
 
+    @Slot()
+    def reportPickerError(self) -> None:  # noqa: N802 - QML slot
+        """
+        Function: FirstRunController.reportPickerError
+        Description: Called by the dialog when the lazily loaded folder chooser could not be
+            created. Logs the problem and shows a hint so the user can type the path instead.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        _LOG.error("The folder chooser could not be loaded (QtQuick.Dialogs missing?)")
+        self._set_message(
+            _tr("The folder chooser is not available. Please type the folder path instead.")
+        )
+
     @Slot(str)
     def submitModsFolder(self, text: str) -> None:  # noqa: N802 - QML slot
         """

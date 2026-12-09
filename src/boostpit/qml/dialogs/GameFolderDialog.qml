@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Dialogs
 import BoostPit.Bridge 1.0
 import "../components"
 
@@ -102,9 +101,16 @@ CpDialog {
         }
     }
 
+    // The folder chooser item (null until the first use).
+    readonly property var picker: pickerLoader.item
+
     function openPicker(forMods: bool): void {
         root.pickingMods = forMods;
-        picker.open();
+        // The native folder dialog module is loaded on the first use only.
+        if (root.picker)
+            root.picker.open();
+        else
+            pickerLoader.active = true;
     }
 
     title: root.titleFor(root.stage)
@@ -266,17 +272,30 @@ CpDialog {
         text: root.controller ? root.controller.message : ""
     }
 
-    FolderDialog {
-        id: picker
+    Loader {
+        id: pickerLoader
 
-        objectName: "folderPicker"
-        title: root.pickingMods ? qsTr("Choose the mod folder") : qsTr("Choose the game folder")
-        onAccepted: {
-            const path = root.controller.pathFromUrl(picker.selectedFolder.toString());
-            if (root.pickingMods)
-                modsField.text = path;
-            else
-                root.controller.chooseFolder(path);
+        objectName: "folderPickerLoader"
+        active: false
+        source: "FolderPicker.qml"
+        onStatusChanged: {
+            if (pickerLoader.status === Loader.Error) {
+                // Show and log the problem, and allow a new attempt on the next click.
+                if (root.controller)
+                    root.controller.reportPickerError();
+                pickerLoader.active = false;
+            }
+        }
+        onLoaded: {
+            pickerLoader.item.title = Qt.binding(() => root.pickingMods ? qsTr("Choose the mod folder") : qsTr("Choose the game folder"));
+            pickerLoader.item.chosen.connect(url => {
+                const path = root.controller.pathFromUrl(url);
+                if (root.pickingMods)
+                    modsField.text = path;
+                else
+                    root.controller.chooseFolder(path);
+            });
+            root.picker.open();
         }
     }
 }
