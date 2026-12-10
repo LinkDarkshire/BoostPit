@@ -18,6 +18,7 @@ ModCardBase {
     required property string thumbnailUrl
     required property string categoryName
     required property string profileUrl
+    required property bool sensitive
 
     signal openRequested(string url)
 
@@ -33,6 +34,7 @@ ModCardBase {
     categoryIcon: Theme.categoryIcon(root.categoryName)
     implicitHeight: Theme.metrics.browserCardH
     dimPreview: false
+    concealPreview: root.sensitive && Settings.blurSensitive
 
     meta: [
         Row {

@@ -24,7 +24,8 @@ MAX_CONFIG_BYTES = 5 * 1024 * 1024
 MAX_NESTING_DEPTH = 64
 
 _DEFAULTS: dict[str, Any] = {
-    "show_sensitive_content": False,
+    "hide_sensitive_content": False,
+    "blur_sensitive_previews": True,
     "check_app_updates": True,
     "browser": {"section": "Mod", "sort": "Generic_Newest"},
     "installed_view": {"category": None, "mod_type": None, "group_by_category": False},

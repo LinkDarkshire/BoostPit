@@ -19,6 +19,7 @@ CpDialog {
     readonly property string stage: root.controller ? root.controller.stage : "idle"
     readonly property bool wanted: root.controller ? root.controller.active : false
     readonly property bool confirming: root.controller ? root.controller.confirmPending : false
+    readonly property bool fromSettings: root.controller ? root.controller.fromSettings : false
     property int selectedIndex: -1
     // True while the folder chooser fills the mod folder field instead of choosing the game.
     property bool pickingMods: false
@@ -42,7 +43,7 @@ CpDialog {
         }
     }
 
-    function actionsFor(stage: string, confirming: bool): var {
+    function actionsFor(stage: string, confirming: bool, fromSettings: bool): var {
         switch (stage) {
         case "mods":
             if (confirming) {
@@ -58,7 +59,12 @@ CpDialog {
         case "detecting":
             return [{key: "stop", text: qsTr("Cancel"), role: "reject", variant: "secondary"}];
         case "choose":
-            return [
+            // A run started from Settings can be cancelled; the first run cannot.
+            return fromSettings ? [
+                {key: "cancel", text: qsTr("Cancel"), role: "reject", variant: "secondary"},
+                {key: "choose", text: qsTr("Choose folder..."), role: "action", variant: "secondary"},
+                {key: "use", text: qsTr("Use this game"), role: "accept", variant: "primary"}
+            ] : [
                 {key: "choose", text: qsTr("Choose folder..."), role: "action", variant: "secondary"},
                 {key: "use", text: qsTr("Use this game"), role: "accept", variant: "primary"}
             ];
@@ -117,12 +123,15 @@ CpDialog {
     iconName: root.stage === "missing" || root.stage === "quit" ? "warning" : "folder-open"
     iconColor: root.stage === "missing" || root.stage === "quit" ? Theme.colors.warning400 : Theme.colors.blue400
     preferredWidth: 560
-    actions: root.actionsFor(root.stage, root.confirming)
+    actions: root.actionsFor(root.stage, root.confirming, root.fromSettings)
     acceptEnabled: root.stage !== "choose" || root.selectedIndex >= 0
 
     onStageChanged: {
         root.selectedIndex = -1;
         root.creatingFolder = false;
+        // A later run (Settings) starts from the saved folder, not from an old entry.
+        if (root.stage === "mods" && root.controller)
+            modsField.text = root.controller.modsSuggestion;
         Qt.callLater(root.sync);
     }
     onConfirmingChanged: Qt.callLater(root.sync)

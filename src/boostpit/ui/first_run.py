@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
@@ -210,6 +211,7 @@ class FirstRunController(QObject):
         super().__init__(parent)
         self._on_mods_changed = on_mods_folder_changed
         self._pending_mods: Path | None = None
+        self._from_settings = False
         self._paths = paths
         self._cfg = cfg
         self._detector: Detector = detector if detector is not None else find_game_installs
@@ -250,6 +252,61 @@ class FirstRunController(QObject):
         return self._stage in _ACTIVE_STAGES
 
     active = Property(bool, _get_active, notify=stageChanged)
+
+    def _get_from_settings(self) -> bool:
+        """
+        Function: FirstRunController._get_from_settings
+        Description: Tells whether the current run was started from the Settings page (the
+            dialog then offers Cancel and a cancelled run does not close the application).
+
+        Args:
+            None
+
+        Returns:
+            bool: True for runs started by startModsChange or startGameDetection.
+        """
+        return self._from_settings
+
+    fromSettings = Property(bool, _get_from_settings, notify=stageChanged)  # noqa: N815
+
+    def in_settings_run(self) -> bool:
+        """
+        Function: FirstRunController.in_settings_run
+        Description: Python accessor of fromSettings.
+
+        Args:
+            None
+
+        Returns:
+            bool: True if the current or last run was started from the Settings page.
+        """
+        return self._from_settings
+
+    def is_active(self) -> bool:
+        """
+        Function: FirstRunController.is_active
+        Description: Python accessor of active.
+
+        Args:
+            None
+
+        Returns:
+            bool: True while a step is open and the dialog is shown.
+        """
+        return self._stage in _ACTIVE_STAGES
+
+    def is_finished(self) -> bool:
+        """
+        Function: FirstRunController.is_finished
+        Description: Tells whether the current run has ended.
+
+        Args:
+            None
+
+        Returns:
+            bool: True in the "done" stage.
+        """
+        return self._stage == STAGE_DONE
 
     def _get_message(self) -> str:
         """
@@ -313,7 +370,7 @@ class FirstRunController(QObject):
             return saved
         return str(self._paths.data_dir / "mods")
 
-    modsSuggestion = Property(str, _get_mods_suggestion, constant=True)  # noqa: N815
+    modsSuggestion = Property(str, _get_mods_suggestion, notify=stageChanged)  # noqa: N815
 
     # ----- helpers ----------------------------------------------------------------------
 
@@ -462,6 +519,7 @@ class FirstRunController(QObject):
         Returns:
             None
         """
+        self._from_settings = False
         self._set_stage(STAGE_IDLE)
         self._set_message("")
         self._set_candidates([])
@@ -736,10 +794,48 @@ class FirstRunController(QObject):
         previous = self._cfg.get("mods_folder")
         if not self._save({"mods_folder": str(resolved)}):
             return
-        if previous != str(resolved) and self._on_mods_changed is not None:
+        changed = previous != str(resolved)
+        if changed and self._on_mods_changed is not None:
             self._on_mods_changed()
         self._set_message("")
+        if self._from_settings:
+            if changed:
+                self._cleanup_new_staging(resolved)
+            self._finish(True)
+            return
         self._check_game()
+
+    def _cleanup_new_staging(self, folder: Path) -> None:
+        """
+        Function: FirstRunController._cleanup_new_staging
+        Description: After a mod folder change removes staging leftovers in the new folder
+            that are older than the moment of the change (ARCHITEKTUR 5.8). Runs in a worker;
+            the old folder is not touched.
+
+        Args:
+            folder (Path): The new, checked mod folder.
+
+        Returns:
+            None
+        """
+        changed_at = time.time()
+
+        def job() -> None:
+            """
+            Function: FirstRunController._cleanup_new_staging.job
+            Description: Worker job calling cleanup_staging (never raises).
+
+            Args:
+                None
+
+            Returns:
+                None
+            """
+            from boostpit.core.installer import cleanup_staging
+
+            cleanup_staging(folder, older_than=changed_at)
+
+        run_in_background(job, pool=self._pool)
 
     @Slot(str, str, result=str)
     def createModsSubfolder(self, parent_text: str, name: str) -> str:  # noqa: N802 - QML slot
@@ -828,7 +924,8 @@ class FirstRunController(QObject):
         """
         Function: FirstRunController.cancelSetup
         Description: The user declined the mod folder: shows a closing notice instead of
-            exiting; confirmQuit() ends the run.
+            exiting; confirmQuit() ends the run. A run started from Settings is simply
+            ended without any change (the application keeps running).
 
         Args:
             None
@@ -836,6 +933,13 @@ class FirstRunController(QObject):
         Returns:
             None
         """
+        if self._from_settings and self._stage in _ACTIVE_STAGES:
+            self._run_id += 1  # discard a running detection
+            self._clear_pending()
+            self._set_message("")
+            self._set_candidates([])
+            self._finish(True)
+            return
         if self._stage != STAGE_MODS:
             return
         self._set_message(
@@ -933,6 +1037,49 @@ class FirstRunController(QObject):
         if self._stage in (STAGE_MISSING, STAGE_MANUAL):
             self._set_message("")
             self._finish(True)
+
+    @Slot()
+    def startModsChange(self) -> None:  # noqa: N802 - QML slot
+        """
+        Function: FirstRunController.startModsChange
+        Description: Settings page: opens the mod folder step for the saved folder. Uses the
+            same checks and questions as the first run; a changed folder is saved, the local
+            preview cache is cleared and old staging leftovers in the new folder are removed.
+            Ignored while another step is open.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        if self._stage in _ACTIVE_STAGES:
+            return
+        self._from_settings = True
+        self._set_message("")
+        self._set_candidates([])
+        self._set_stage(STAGE_MODS)
+
+    @Slot()
+    def startGameDetection(self) -> None:  # noqa: N802 - QML slot
+        """
+        Function: FirstRunController.startGameDetection
+        Description: Settings page, "Detect again": runs the game detection of the first run
+            (T-017). One hit is saved, several hits are offered, none leads to manual
+            selection; "Continue without game" or Cancel keep the saved setting. Ignored
+            while another step is open.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        if self._stage in _ACTIVE_STAGES:
+            return
+        self._from_settings = True
+        self._set_candidates([])
+        self._detect()
 
     @Slot(str, result=str)
     def pathFromUrl(self, text: str) -> str:  # noqa: N802 - QML slot

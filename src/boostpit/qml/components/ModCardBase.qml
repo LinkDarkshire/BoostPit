@@ -20,6 +20,8 @@ Control {
     // OFF state dims the preview with a 45 % bgBase layer.
     property bool dimPreview: !root.active
     property bool selected: false
+    // Hides the preview behind an opaque warning panel (sensitive content, FA-33).
+    property bool concealPreview: false
     // Force hover and focus ring for galleries and tests.
     property bool forceHover: false
     property bool forceFocus: false
@@ -100,6 +102,36 @@ Control {
 
             NumberAnimation {
                 duration: Theme.metrics.fastMs
+            }
+        }
+    }
+
+    // Opaque cover for sensitive previews: the content is not recognisable.
+    Rectangle {
+        objectName: "previewConceal"
+        x: preview.x
+        y: preview.y
+        width: preview.width
+        height: preview.height
+        visible: root.concealPreview
+        color: Theme.colors.bgCard
+
+        Column {
+            anchors.centerIn: parent
+            spacing: Theme.metrics.spaceS
+
+            CpIcon {
+                anchors.horizontalCenter: parent.horizontalCenter
+                name: "warning"
+                size: 24
+                tone: "secondary"
+            }
+
+            CpText {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTr("Sensitive content")
+                typeStyle: "small"
+                color: Theme.colors.textSecondary
             }
         }
     }

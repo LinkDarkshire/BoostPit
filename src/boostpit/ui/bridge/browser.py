@@ -289,7 +289,8 @@ class BrowserController(QObject):
         Args:
             sources (Sequence[BrowseSource]): Available sources (at least one); the first
                 one is active initially. Source calls run in worker threads.
-            show_sensitive (Callable[[], bool]): Returns the show_sensitive_content setting.
+            show_sensitive (Callable[[], bool]): Returns True if sensitive items are included
+                (the negation of hide_sensitive_content).
             pool (QThreadPool | None): Worker pool; None uses the global pool.
             debounce_ms (int): Search debounce in milliseconds.
             throttle_ms (int): Minimum spacing of page and category requests in
@@ -813,7 +814,7 @@ class BrowserController(QObject):
     def refresh(self) -> None:
         """
         Function: BrowserController.refresh
-        Description: Reloads page 1, e.g. after show_sensitive_content changed.
+        Description: Reloads page 1, e.g. after hide_sensitive_content changed.
 
         Args:
             None
@@ -826,7 +827,7 @@ class BrowserController(QObject):
     def bind_sensitive_setting(self, changed: SignalInstance) -> None:
         """
         Function: BrowserController.bind_sensitive_setting
-        Description: Connects a "show_sensitive_content changed" signal to refresh().
+        Description: Connects a "hide_sensitive_content changed" signal to refresh().
 
         Args:
             changed (SignalInstance): Signal emitted when the setting changes.
