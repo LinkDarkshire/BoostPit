@@ -744,7 +744,8 @@ class FirstRunController(QObject):
     def confirmModsFolder(self) -> None:  # noqa: N802 - QML slot
         """
         Function: FirstRunController.confirmModsFolder
-        Description: The user accepted the non-empty folder; it is saved.
+        Description: The user accepted the non-empty folder; it is checked again (the folder
+            may have changed since the question) and then saved.
 
         Args:
             None
@@ -756,7 +757,28 @@ class FirstRunController(QObject):
         if self._stage != STAGE_MODS or pending is None:
             return
         self._clear_pending()
-        self._take_mods_folder(pending)
+        # The folder may have been swapped (symlink) between the question and the answer.
+        game_text = self._cfg.get("game_root")
+        game_root = (
+            Path(game_text)
+            if isinstance(game_text, str) and Path(game_text).is_absolute()
+            else None
+        )
+        try:
+            rechecked = check_mods_folder(pending, game_root.resolve() if game_root else None)
+        except ModsFolderError as exc:
+            _LOG.warning("Mod folder refused on confirmation: %s", exc)
+            self._set_message(mods_folder_message(exc))
+            return
+        except (OSError, RuntimeError):
+            _LOG.warning("Cannot re-check mod folder %s", pending, exc_info=True)
+            self._set_message(_tr("This folder cannot be created. Please choose another one."))
+            return
+        if rechecked != pending:
+            _LOG.warning("Mod folder changed between question and confirmation")
+            self._set_message(_tr("The folder has changed. Please choose it again."))
+            return
+        self._take_mods_folder(rechecked)
 
     @Slot()
     def declineModsFolder(self) -> None:  # noqa: N802 - QML slot

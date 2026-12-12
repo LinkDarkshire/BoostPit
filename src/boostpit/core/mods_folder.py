@@ -72,6 +72,9 @@ _OCTAL_ESCAPE: Final = re.compile(rb"\\([0-7]{3})")
 # Folder-name rules for a new mod folder (portable: the strictest platform wins).
 _MAX_NAME_BYTES: Final = 255
 _NAME_FORBIDDEN_CHARS: Final = frozenset('<>:"/\\|?*')
+# Invisible or blank-looking characters outside the Unicode categories Cc/Cf/Zl/Zp: combining
+# grapheme joiner, Hangul fillers, Braille blank. They would make two folders look identical.
+_NAME_INVISIBLE_CHARS: Final = frozenset("\u034f\u115f\u1160\u3164\uffa0\u2800")
 _WINDOWS_RESERVED: Final = frozenset(
     {"con", "prn", "aux", "nul", "conin$", "conout$"}
     | {f"com{c}" for c in "0123456789\u00b9\u00b2\u00b3"}
@@ -618,7 +621,8 @@ def check_new_folder_name(name: str) -> str:
         parent folder (at most 255 UTF-8 bytes). Only a single path component is accepted: no
         separators, no "." or "..", no control or Windows-forbidden characters, no trailing
         dot or space and no reserved Windows device names (also with an extension). Invisible
-        characters (Unicode categories Cc and Cf, for example U+202E, U+200B or U+0085) are
+        characters (Unicode categories Cc, Cf, Zl and Zp, for example U+202E, U+200B, U+0085 or
+        U+2028, plus a fixed list such as U+034F, U+3164 and U+2800) are
         refused and the name is normalized to NFC. The rules are the same on every platform so
         a folder made on Linux stays usable on Windows.
 
@@ -639,7 +643,10 @@ def check_new_folder_name(name: str) -> str:
         problem = "relative component"
     elif any(c in _NAME_FORBIDDEN_CHARS or ord(c) < 0x20 or ord(c) == 0x7F for c in stripped):
         problem = "forbidden character"
-    elif any(unicodedata.category(c) in ("Cc", "Cf") for c in stripped):
+    elif any(
+        c in _NAME_INVISIBLE_CHARS or unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")
+        for c in stripped
+    ):
         problem = "invisible character"
     elif stripped.endswith("."):
         problem = "trailing dot"

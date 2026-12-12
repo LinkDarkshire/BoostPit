@@ -9,6 +9,7 @@ for the built-in audio player (ADR-057) and small actions such as opening the lo
 from __future__ import annotations
 
 import logging
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
@@ -17,6 +18,7 @@ from PySide6.QtCore import Property, QCoreApplication, QObject, QUrl, Signal, Sl
 from PySide6.QtGui import QDesktopServices
 
 from boostpit.config import save_config
+from boostpit.core.perf_profile import PRESETS, ProfileName
 from boostpit.errors import BoostPitError
 from boostpit.paths import AppPaths
 from boostpit.ui.bridge.app import AppBridge
@@ -27,9 +29,45 @@ _LOG = logging.getLogger(__name__)
 KEY_HIDE_SENSITIVE: Final = "hide_sensitive_content"
 KEY_BLUR_SENSITIVE: Final = "blur_sensitive_previews"
 KEY_APP_UPDATES: Final = "check_app_updates"
-# S2 levels: (preload_screens, gallery_neighbours, preload_next_page), index = level.
-PRELOAD_LEVELS: Final = ((0, 0, False), (1, 1, False), (2, 2, True))
+# S2 levels: (preload_screens, gallery_neighbours, preload_next_page), index = level. Derived
+# from the presets Light, Balanced and Full so the values exist only once.
+PRELOAD_LEVELS: Final = tuple(
+    (
+        PRESETS[name].preload_screens,
+        PRESETS[name].gallery_neighbours,
+        PRESETS[name].preload_next_page,
+    )
+    for name in (ProfileName.LIGHT, ProfileName.BALANCED, ProfileName.FULL)
+)
+# Image cache sizes (MB) of the presets, ascending.
+CACHE_SIZES_MB: Final = tuple(
+    sorted(
+        {
+            PRESETS[n].image_cache_mb
+            for n in (ProfileName.LIGHT, ProfileName.BALANCED, ProfileName.FULL)
+        }
+    )
+)
 MAX_PARALLEL_CHOICE: Final = 8
+
+
+def safe_display_path(text: str) -> str:
+    """
+    Function: safe_display_path
+    Description: Makes a path safe to show: format, line and paragraph separator characters
+        (Unicode categories Cf, Zl, Zp, for example the right-to-left override U+202E) and
+        other control characters are replaced by a visible U+FFFD, so they cannot reorder or
+        hide parts of the displayed text. The stored path is not changed.
+
+    Args:
+        text (str): The path as stored.
+
+    Returns:
+        str: The path with dangerous characters replaced.
+    """
+    return "".join(
+        "\ufffd" if unicodedata.category(c) in ("Cf", "Cc", "Zl", "Zp") else c for c in text
+    )
 
 
 def _tr(text: str) -> str:
@@ -132,9 +170,24 @@ class SettingsController(QObject):
         Returns:
             str: Configured mod folder ("" if not set).
         """
-        return self._text("mods_folder")
+        return safe_display_path(self._text("mods_folder"))
 
     modsFolder = Property(str, _get_mods_folder, notify=foldersChanged)  # noqa: N815
+
+    def _get_cache_sizes(self) -> list[int]:
+        """
+        Function: SettingsController._get_cache_sizes
+        Description: Getter of cacheSizePresets.
+
+        Args:
+            None
+
+        Returns:
+            list[int]: Image cache sizes (MB) of the presets, ascending.
+        """
+        return list(CACHE_SIZES_MB)
+
+    cacheSizePresets = Property("QVariantList", _get_cache_sizes, constant=True)  # type: ignore[arg-type]  # noqa: N815
 
     def _get_game_folder(self) -> str:
         """
@@ -147,7 +200,7 @@ class SettingsController(QObject):
         Returns:
             str: Configured game folder ("" if not set).
         """
-        return self._text("game_root")
+        return safe_display_path(self._text("game_root"))
 
     gameFolder = Property(str, _get_game_folder, notify=foldersChanged)  # noqa: N815
 
@@ -488,9 +541,13 @@ class SettingsController(QObject):
         if not 0 <= level < len(PRELOAD_LEVELS):
             return
         screens, neighbours, next_page = PRELOAD_LEVELS[level]
-        self._app.setProfileSwitch("preload_screens", screens)
-        self._app.setProfileSwitch("gallery_neighbours", neighbours)
-        self._app.setProfileSwitch("preload_next_page", next_page)
+        self._app.set_profile_switches(
+            {
+                "preload_screens": screens,
+                "gallery_neighbours": neighbours,
+                "preload_next_page": next_page,
+            }
+        )
 
     @Slot(int)
     def setParallelTasks(self, count: int) -> None:  # noqa: N802 - QML slot

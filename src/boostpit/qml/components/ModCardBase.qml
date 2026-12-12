@@ -22,6 +22,9 @@ Control {
     property bool selected: false
     // Hides the preview behind an opaque warning panel (sensitive content, FA-33).
     property bool concealPreview: false
+    // Emitted when the user asks to uncover a concealed preview (click or "Show" button).
+    signal revealRequested
+
     // Force hover and focus ring for galleries and tests.
     property bool forceHover: false
     property bool forceFocus: false
@@ -133,6 +136,23 @@ Control {
                 typeStyle: "small"
                 color: Theme.colors.textSecondary
             }
+
+            CpButton {
+                objectName: "revealButton"
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTr("Show")
+                variant: "accentOutline"
+                Accessible.name: qsTr("Show preview of %1").arg(root.title)
+                onClicked: root.revealRequested()
+            }
+        }
+
+        MouseArea {
+            objectName: "concealArea"
+            anchors.fill: parent
+            z: -1
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.revealRequested()
         }
     }
 

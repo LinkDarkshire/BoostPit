@@ -56,7 +56,7 @@ Item {
 
     // Image cache sizes (MB) of the presets plus the current value if it differs.
     function cacheSizes(): var {
-        const sizes = [32, 64, 128];
+        const sizes = Settings.cacheSizePresets.slice();
         if (sizes.indexOf(root.profile.imageCacheMb) < 0) {
             sizes.push(root.profile.imageCacheMb);
             sizes.sort((a, b) => a - b);

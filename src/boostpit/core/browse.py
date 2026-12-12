@@ -39,6 +39,8 @@ class BrowseItem:
         thumbnail_url (str): Preview image URL, empty if none.
         category_name (str): Category display name, empty if none.
         profile_url (str): Web page of the item.
+        content_ratings (tuple[str, ...]): Plain-text content-rating labels (FA-33), may be
+            empty even if the item is sensitive.
     """
 
     source: str
@@ -55,6 +57,7 @@ class BrowseItem:
     thumbnail_url: str
     category_name: str
     profile_url: str
+    content_ratings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

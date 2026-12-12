@@ -166,6 +166,7 @@ class GBItemSummary:
         is_sensitive (bool): Content-rated or hidden by default.
         is_obsolete (bool): Marked obsolete by the submitter.
         game_id (int | None): GameBanana game id.
+        content_ratings (tuple[str, ...]): Rating labels in plain text (FA-33), may be empty.
     """
 
     item_type: str
@@ -185,6 +186,7 @@ class GBItemSummary:
     is_sensitive: bool
     is_obsolete: bool
     game_id: int | None
+    content_ratings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -640,6 +642,28 @@ def _is_sensitive(raw: Mapping[str, Any]) -> bool:
     )
 
 
+def _rating_labels(raw: Mapping[str, Any]) -> tuple[str, ...]:
+    """
+    Function: _rating_labels
+    Description: Reads the content-rating labels of a record (mapping code to label, or a list
+        of labels); non-text values are skipped, the list is limited in count and length.
+
+    Args:
+        raw (Mapping[str, Any]): Raw item.
+
+    Returns:
+        tuple[str, ...]: Plain-text labels, possibly empty.
+    """
+    ratings = raw.get("_aContentRatings")
+    values: list[Any] = []
+    if isinstance(ratings, Mapping):
+        values = list(ratings.values())
+    elif isinstance(ratings, list):
+        values = list(ratings)
+    labels = [v.strip()[:60] for v in values if isinstance(v, str) and v.strip()]
+    return tuple(labels[:8])
+
+
 def parse_summary(raw: Mapping[str, Any]) -> GBItemSummary:
     """
     Function: parse_summary
@@ -677,6 +701,7 @@ def parse_summary(raw: Mapping[str, Any]) -> GBItemSummary:
         is_sensitive=_is_sensitive(raw),
         is_obsolete=raw.get("_bIsObsolete") is True,
         game_id=_opt_int(_map(raw.get("_aGame")).get("_idRow")),
+        content_ratings=_rating_labels(raw),
     )
 
 

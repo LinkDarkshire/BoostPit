@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any, Final
 from urllib.parse import urlsplit
 
@@ -643,6 +643,31 @@ class AppBridge(QObject):
             profile = set_switch(self._perf_cfg, key, value, steam_deck=self._perf_deck)
         except ValueError:
             _LOG.warning("Ignoring invalid performance switch %r", key[:40])
+            return
+        self._publish(profile)
+        self._persist_perf()
+
+    def set_profile_switches(self, changes: Mapping[str, Any]) -> None:
+        """
+        Function: AppBridge.set_profile_switches
+        Description: Changes several profile switches at once and saves only one time.
+            Invalid keys or values are skipped.
+
+        Args:
+            changes (Mapping[str, Any]): Switch name in snake_case to new value.
+
+        Returns:
+            None
+        """
+        if self._perf_cfg is None:
+            return
+        profile = None
+        for key, value in changes.items():
+            try:
+                profile = set_switch(self._perf_cfg, key, value, steam_deck=self._perf_deck)
+            except ValueError:
+                _LOG.warning("Ignoring invalid performance switch %r", key[:40])
+        if profile is None:
             return
         self._publish(profile)
         self._persist_perf()
