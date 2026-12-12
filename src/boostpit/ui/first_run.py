@@ -678,13 +678,7 @@ class FirstRunController(QObject):
         self._clear_pending()
         try:
             folder = parse_folder_input(text)
-            game_text = self._cfg.get("game_root")
-            game_root = (
-                Path(game_text)
-                if isinstance(game_text, str) and Path(game_text).is_absolute()
-                else None
-            )
-            resolved = check_mods_folder(folder, game_root.resolve() if game_root else None)
+            resolved = check_mods_folder(folder, self._game_root_resolved())
         except InvalidGameFolderError as exc:
             self._set_message(exc.user_hint or _tr("Please choose a folder."))
             return
@@ -725,6 +719,27 @@ class FirstRunController(QObject):
             return
         self._take_mods_folder(resolved)
 
+    def _game_root_resolved(self) -> Path | None:
+        """
+        Function: FirstRunController._game_root_resolved
+        Description: Returns the configured game folder as a resolved absolute path, used to
+            keep the mods folder out of the game folder; None if none is set or it is relative.
+
+        Args:
+            None
+
+        Returns:
+            Path | None: The resolved game folder or None.
+
+        Raises:
+            OSError: If the path cannot be resolved.
+            RuntimeError: If the path cannot be resolved (symlink loop).
+        """
+        game_text = self._cfg.get("game_root")
+        if isinstance(game_text, str) and Path(game_text).is_absolute():
+            return Path(game_text).resolve()
+        return None
+
     def _clear_pending(self) -> None:
         """
         Function: FirstRunController._clear_pending
@@ -758,14 +773,8 @@ class FirstRunController(QObject):
             return
         self._clear_pending()
         # The folder may have been swapped (symlink) between the question and the answer.
-        game_text = self._cfg.get("game_root")
-        game_root = (
-            Path(game_text)
-            if isinstance(game_text, str) and Path(game_text).is_absolute()
-            else None
-        )
         try:
-            rechecked = check_mods_folder(pending, game_root.resolve() if game_root else None)
+            rechecked = check_mods_folder(pending, self._game_root_resolved())
         except ModsFolderError as exc:
             _LOG.warning("Mod folder refused on confirmation: %s", exc)
             self._set_message(mods_folder_message(exc))
@@ -889,13 +898,7 @@ class FirstRunController(QObject):
             if target.exists():
                 self._set_message(_tr("A folder with this name already exists."))
                 return ""
-            game_text = self._cfg.get("game_root")
-            game_root = (
-                Path(game_text)
-                if isinstance(game_text, str) and Path(game_text).is_absolute()
-                else None
-            )
-            resolved = check_mods_folder(target, game_root.resolve() if game_root else None)
+            resolved = check_mods_folder(target, self._game_root_resolved())
             if mods_folder_confirmation(resolved) is not None:
                 self._set_message(_tr("The folder will be created when you press OK."))
                 return str(resolved)

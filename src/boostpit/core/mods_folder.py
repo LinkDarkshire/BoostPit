@@ -13,6 +13,7 @@ from pathlib import Path, PurePath, PureWindowsPath
 from typing import Final
 
 from boostpit.core.game import GameTargets, game_targets
+from boostpit.core.text import is_dangerous_char
 from boostpit.errors import BoostPitError
 
 _LOG = logging.getLogger(__name__)
@@ -73,8 +74,14 @@ _OCTAL_ESCAPE: Final = re.compile(rb"\\([0-7]{3})")
 _MAX_NAME_BYTES: Final = 255
 _NAME_FORBIDDEN_CHARS: Final = frozenset('<>:"/\\|?*')
 # Invisible or blank-looking characters outside the Unicode categories Cc/Cf/Zl/Zp: combining
-# grapheme joiner, Hangul fillers, Braille blank. They would make two folders look identical.
-_NAME_INVISIBLE_CHARS: Final = frozenset("\u034f\u115f\u1160\u3164\uffa0\u2800")
+# grapheme joiner, Hangul fillers, Braille blank, Khmer inherent vowels, Mongolian and
+# variation selectors. They would make two folders look identical.
+_NAME_INVISIBLE_CHARS: Final = frozenset(
+    "\u034f\u115f\u1160\u3164\uffa0\u2800\u17b4\u17b5"
+    + "".join(chr(c) for c in range(0x180B, 0x180E))
+    + "".join(chr(c) for c in range(0xFE00, 0xFE10))
+    + "".join(chr(c) for c in range(0xE0100, 0xE01F0))
+)
 _WINDOWS_RESERVED: Final = frozenset(
     {"con", "prn", "aux", "nul", "conin$", "conout$"}
     | {f"com{c}" for c in "0123456789\u00b9\u00b2\u00b3"}
@@ -643,10 +650,7 @@ def check_new_folder_name(name: str) -> str:
         problem = "relative component"
     elif any(c in _NAME_FORBIDDEN_CHARS or ord(c) < 0x20 or ord(c) == 0x7F for c in stripped):
         problem = "forbidden character"
-    elif any(
-        c in _NAME_INVISIBLE_CHARS or unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")
-        for c in stripped
-    ):
+    elif any(c in _NAME_INVISIBLE_CHARS or is_dangerous_char(c) for c in stripped):
         problem = "invisible character"
     elif stripped.endswith("."):
         problem = "trailing dot"

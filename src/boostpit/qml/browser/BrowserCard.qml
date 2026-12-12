@@ -8,6 +8,7 @@ import "../components"
 ModCardBase {
     id: root
 
+    required property string source
     required property string itemType
     required property var itemId
     required property string name
@@ -43,6 +44,7 @@ ModCardBase {
     concealPreview: root.sensitive && Settings.blurSensitive && !root.revealed
     onRevealRequested: root.revealed = true
     // A recycled delegate shows another entry: it starts covered again.
+    onSourceChanged: root.revealed = false
     onItemIdChanged: root.revealed = false
     onItemTypeChanged: root.revealed = false
 

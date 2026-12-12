@@ -9,7 +9,6 @@ for the built-in audio player (ADR-057) and small actions such as opening the lo
 from __future__ import annotations
 
 import logging
-import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Final
@@ -19,6 +18,7 @@ from PySide6.QtGui import QDesktopServices
 
 from boostpit.config import save_config
 from boostpit.core.perf_profile import PRESETS, ProfileName
+from boostpit.core.text import safe_display_path
 from boostpit.errors import BoostPitError
 from boostpit.paths import AppPaths
 from boostpit.ui.bridge.app import AppBridge
@@ -49,25 +49,6 @@ CACHE_SIZES_MB: Final = tuple(
     )
 )
 MAX_PARALLEL_CHOICE: Final = 8
-
-
-def safe_display_path(text: str) -> str:
-    """
-    Function: safe_display_path
-    Description: Makes a path safe to show: format, line and paragraph separator characters
-        (Unicode categories Cf, Zl, Zp, for example the right-to-left override U+202E) and
-        other control characters are replaced by a visible U+FFFD, so they cannot reorder or
-        hide parts of the displayed text. The stored path is not changed.
-
-    Args:
-        text (str): The path as stored.
-
-    Returns:
-        str: The path with dangerous characters replaced.
-    """
-    return "".join(
-        "\ufffd" if unicodedata.category(c) in ("Cf", "Cc", "Zl", "Zp") else c for c in text
-    )
 
 
 def _tr(text: str) -> str:

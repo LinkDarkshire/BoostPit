@@ -14,6 +14,7 @@ from enum import StrEnum
 from typing import Any, Generic, Literal, TypeVar
 
 from boostpit.constants import GB_ONECLICK_TOOL_ID, ONECLICK_SCHEME
+from boostpit.core.text import strip_dangerous_chars
 from boostpit.errors import ApiError
 
 
@@ -646,7 +647,9 @@ def _rating_labels(raw: Mapping[str, Any]) -> tuple[str, ...]:
     """
     Function: _rating_labels
     Description: Reads the content-rating labels of a record (mapping code to label, or a list
-        of labels); non-text values are skipped, the list is limited in count and length.
+        of labels); non-text values are skipped, control and format characters are removed
+        before trimming and cutting, empty labels are dropped, the list is limited in count and
+        length.
 
     Args:
         raw (Mapping[str, Any]): Raw item.
@@ -660,8 +663,8 @@ def _rating_labels(raw: Mapping[str, Any]) -> tuple[str, ...]:
         values = list(ratings.values())
     elif isinstance(ratings, list):
         values = list(ratings)
-    labels = [v.strip()[:60] for v in values if isinstance(v, str) and v.strip()]
-    return tuple(labels[:8])
+    cleaned = (strip_dangerous_chars(v).strip()[:60] for v in values if isinstance(v, str))
+    return tuple([label for label in cleaned if label][:8])
 
 
 def parse_summary(raw: Mapping[str, Any]) -> GBItemSummary:

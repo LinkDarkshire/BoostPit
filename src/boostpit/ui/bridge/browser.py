@@ -103,6 +103,7 @@ class BrowserModel(QAbstractListModel):
         "categoryName",
         "profileUrl",
         "contentRatings",
+        "source",
     )
     ROLES: dict[int, bytes] = {  # noqa: RUF012
         int(Qt.ItemDataRole.UserRole) + 1 + i: n.encode() for i, n in enumerate(_NAMES)
@@ -200,6 +201,8 @@ class BrowserModel(QAbstractListModel):
             return item.category_name
         if key == "contentRatings":
             return list(item.content_ratings)
+        if key == "source":
+            return item.source
         return item.profile_url if is_allowed_profile_url(item.profile_url) else ""
 
     def set_items(self, items: tuple[BrowseItem, ...]) -> None:
