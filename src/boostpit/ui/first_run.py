@@ -1,4 +1,8 @@
-"""First-run setup and game-folder selection logic for the QML dialog (T-017, FA-04..FA-06)."""
+"""
+First-run setup and game-folder selection logic for the QML dialog (T-017, FA-04..FA-06).
+
+_ACTIVE_STAGES lists the stages in which the dialog is shown.
+"""
 
 from __future__ import annotations
 
@@ -60,7 +64,6 @@ STAGE_MANUAL: Final = "manual"
 STAGE_MISSING: Final = "missing"
 STAGE_QUIT: Final = "quit"
 STAGE_DONE: Final = "done"
-# Stages in which the dialog is shown.
 _ACTIVE_STAGES: Final = frozenset(
     {STAGE_MODS, STAGE_DETECTING, STAGE_CHOOSE, STAGE_MANUAL, STAGE_MISSING, STAGE_QUIT}
 )
@@ -207,6 +210,9 @@ class FirstRunController(QObject):
             on_mods_folder_changed (Callable[[], None] | None): Called after a different mod
                 folder was saved (clears the local preview cache).
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._on_mods_changed = on_mods_folder_changed
@@ -220,8 +226,6 @@ class FirstRunController(QObject):
         self._message = ""
         self._candidates: list[GameInstall] = []
         self._run_id = 0
-
-    # ----- properties -------------------------------------------------------------------
 
     def _get_stage(self) -> str:
         """
@@ -372,8 +376,6 @@ class FirstRunController(QObject):
 
     modsSuggestion = Property(str, _get_mods_suggestion, notify=stageChanged)  # noqa: N815
 
-    # ----- helpers ----------------------------------------------------------------------
-
     def _set_stage(self, stage: str) -> None:
         """
         Function: FirstRunController._set_stage
@@ -503,8 +505,6 @@ class FirstRunController(QObject):
         self._set_message("")
         return True
 
-    # ----- flow -------------------------------------------------------------------------
-
     @Slot()
     def start(self) -> None:
         """
@@ -533,6 +533,7 @@ class FirstRunController(QObject):
         """
         Function: FirstRunController._check_game
         Description: Decides what to do about the game folder after the mod folder is known.
+            If the saved folder disappeared (FA-06), the setting and all mods stay untouched.
 
         Args:
             None
@@ -543,7 +544,6 @@ class FirstRunController(QObject):
         if _saved_game_ok(self._cfg):
             self._finish(True)
         elif isinstance(self._cfg.get("game_root"), str) and self._cfg["game_root"].strip():
-            # FA-06: the saved folder disappeared; keep the setting and all mods untouched.
             self._set_message(
                 _tr("The saved game folder was not found. It may have been moved or uninstalled.")
             )
@@ -772,7 +772,6 @@ class FirstRunController(QObject):
         if self._stage != STAGE_MODS or pending is None:
             return
         self._clear_pending()
-        # The folder may have been swapped (symlink) between the question and the answer.
         try:
             rechecked = check_mods_folder(pending, self._game_root_resolved())
         except ModsFolderError as exc:
@@ -959,7 +958,7 @@ class FirstRunController(QObject):
             None
         """
         if self._from_settings and self._stage in _ACTIVE_STAGES:
-            self._run_id += 1  # discard a running detection
+            self._run_id += 1
             self._clear_pending()
             self._set_message("")
             self._set_candidates([])

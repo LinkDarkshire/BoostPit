@@ -2,7 +2,7 @@
 
 Imported only when ``BOOSTPIT_PERF`` is set. The watchdog thread never touches Qt and the
 frame signal is received through QObject slots, so no Python code runs in a Qt-owned thread
-(ARCHITEKTUR 5.11).
+(ARCHITEKTUR 5.11). _IMAGE_LOADING is QQuickImageBase.Loading.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ MAX_SECTION_FRAMES: Final = 200_000
 WATCH_PERIOD_S: Final = 0.1
 _NS_PER_MS: Final = 1_000_000
 _TERMINAL_BROWSE_STATES: Final = frozenset({"ready", "empty", "error", "offline"})
-_IMAGE_LOADING: Final = 2  # QQuickImageBase.Loading
+_IMAGE_LOADING: Final = 2
 SOAK_REF_S: Final = 5 * 60
 SOAK_END_S: Final = 35 * 60
 
@@ -64,6 +64,9 @@ class FrameRecorder(QObject):
             window (QQuickWindow | None): Window whose frameSwapped signal is recorded.
             out_dir (Path): Folder for the frame files.
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._window = window
@@ -190,6 +193,9 @@ class _WatchState:
 
         Args:
             out_dir (Path): Folder for the stack files.
+
+        Returns:
+            None
         """
         self.out_dir = out_dir
         self.last_tick_ns = 0
@@ -264,6 +270,9 @@ class UiWatchdog(QObject):
         Args:
             out_dir (Path): Folder for the stack files.
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._state = _WatchState(out_dir)
@@ -395,6 +404,9 @@ class ScenarioDriver(QObject):
             installed (Any): InstalledController.
             browser (Any): BrowserController.
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._window = window
@@ -754,6 +766,9 @@ class _SignalBridge(QObject):
         Raises:
             ValueError: If called outside the main thread.
             OSError: If the wake-up socket cannot be created.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._on_signal = on_signal
