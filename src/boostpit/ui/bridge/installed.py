@@ -187,6 +187,9 @@ class InstalledModsModel(QAbstractListModel):
 
         Args:
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._rows: list[ModRow] = []
@@ -397,6 +400,9 @@ class InstalledProxy(QSortFilterProxyModel):
 
         Args:
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._category: str | None = None
@@ -486,6 +492,8 @@ class InstalledController(QObject):
         Function: InstalledController.__init__
         Description: Creates the controller and binds Apply, Save & Launch and profile
             changes of the app bridge to it. Nothing is loaded before refresh() is called.
+            Profiles given by the caller (profile_source) stay unless the configuration has
+            its own. A drag-and-drop order is held in memory until Apply writes it (AK 3).
 
         Args:
             config (dict[str, Any]): Loaded configuration (modified in place, saved by save).
@@ -498,10 +506,12 @@ class InstalledController(QObject):
             deployer (Deployer | None): Copies the enabled mods into the game folder on Apply;
                 None only saves the profile.
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._config = config
-        # Profiles given by the caller (profile_source) stay unless the configuration has its own.
         self._had_profiles = bool(config.get("profiles"))
         self._mods_root = mods_root
         self._save = save
@@ -523,7 +533,6 @@ class InstalledController(QObject):
         self._generation = 0
         self._pending: dict[str, bool] = {}
         self._order_dirty = False
-        # Order chosen by drag and drop; held in memory until Apply writes it (AK 3).
         self._order_pending: list[str] | None = None
         self._updates: dict[str, UpdateInfo] = {}
         self._conflicts = ConflictState()
@@ -533,8 +542,6 @@ class InstalledController(QObject):
         if app is not None:
             app.bind_handlers(apply=self._on_apply, save_and_launch=self.save_and_launch)
             app.profileChangeRequested.connect(self._switch_profile)
-
-    # ----- properties -------------------------------------------------
 
     def _get_model(self) -> QObject:
         """
@@ -708,8 +715,6 @@ class InstalledController(QObject):
 
     count = Property(int, _get_count, notify=countChanged)
 
-    # ----- helpers ----------------------------------------------------
-
     def source_model(self) -> InstalledModsModel:
         """
         Function: InstalledController.source_model
@@ -873,8 +878,6 @@ class InstalledController(QObject):
         """
         if self._app is not None:
             self._app.set_status(text)
-
-    # ----- loading ----------------------------------------------------
 
     @Slot()
     def refresh(self) -> None:
@@ -1086,8 +1089,6 @@ class InstalledController(QObject):
         self._chips = chips
         self.chipsChanged.emit()
 
-    # ----- view -------------------------------------------------------
-
     @Slot(str)
     def selectChip(self, key: str) -> None:  # noqa: N802
         """
@@ -1165,8 +1166,6 @@ class InstalledController(QObject):
         self.reorderEnabledChanged.emit()
         self._persist_view()
 
-    # ----- toggles and order -----------------------------------------
-
     @Slot(str, bool)
     def setEnabled(self, folder: str, enabled: bool) -> None:  # noqa: N802
         """
@@ -1218,8 +1217,6 @@ class InstalledController(QObject):
         self._order_dirty = order != saved
         self._order_pending = order if self._order_dirty else None
         self._sync_pending_signal()
-
-    # ----- apply ------------------------------------------------------
 
     def bind_deployer(self, deployer: Deployer | None) -> None:
         """
@@ -1405,8 +1402,6 @@ class InstalledController(QObject):
         self._profile()
         self._safe_save()
         self.refresh()
-
-    # ----- per-mod actions -------------------------------------------
 
     def bind_action(self, action: str, handler: Callable[[str], None] | None) -> None:
         """
@@ -1638,8 +1633,6 @@ class InstalledController(QObject):
         self._updates.pop(folder, None)
         self._safe_save()
         self.refresh()
-
-    # ----- updates ----------------------------------------------------
 
     @Slot()
     def checkUpdates(self) -> None:  # noqa: N802
