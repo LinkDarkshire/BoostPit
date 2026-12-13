@@ -95,6 +95,9 @@ class _Api(ItemApi, Protocol):
 
         Returns:
             RemoteVersion: Remote version data.
+
+        Raises:
+            NotImplementedError: Always; this is only a typing helper.
         """
         raise NotImplementedError
 
