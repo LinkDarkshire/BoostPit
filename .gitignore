@@ -221,3 +221,4 @@ tools/BoostPitParser/obj/
 .worktrees/
 kanban/*.lock
 kanban/*.tmp
+/assets/
