@@ -1,4 +1,9 @@
-"""DialogsBridge: thread-safe message and question requests for QML (DESIGN 12.4)."""
+"""DialogsBridge: thread-safe message and question requests for QML (DESIGN 12.4).
+
+MAX_PENDING: open questions beyond this limit are answered with "" at once (warning logged).
+_UNSAFE_RE: C0 controls except tab and newline, DEL, and the bidi controls LRM/RLM, LRE..RLO,
+LRI..PDI.
+"""
 
 from __future__ import annotations
 
@@ -19,9 +24,7 @@ MAX_DETAILS_CHARS: Final = 20000
 MAX_BUTTONS: Final = 4
 MAX_TITLE_CHARS: Final = 200
 MAX_LABEL_CHARS: Final = 40
-# Open questions beyond this limit are answered with "" at once (and a warning is logged).
 MAX_PENDING: Final = 32
-# C0 controls except \t and \n, DEL, and the bidi controls LRM/RLM, LRE..RLO, LRI..PDI.
 _UNSAFE_RE: Final = re.compile("[\x00-\x08\x0b-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 
@@ -82,6 +85,9 @@ class DialogsBridge(QObject):
 
         Args:
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._pending: dict[str, tuple[tuple[str, ...], Callable[[str], None]]] = {}
