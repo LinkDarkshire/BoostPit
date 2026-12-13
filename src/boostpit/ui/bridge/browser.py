@@ -116,6 +116,9 @@ class BrowserModel(QAbstractListModel):
 
         Args:
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._items: tuple[BrowseItem, ...] = ()
@@ -189,7 +192,6 @@ class BrowserModel(QAbstractListModel):
         if key == "hasFiles":
             return item.has_files
         if key == "canInstall":
-            # FA-24a: WiPs without files stay visible but offer no install action.
             return item.has_files
         if key == "sensitive":
             return item.sensitive
@@ -305,6 +307,9 @@ class BrowserController(QObject):
             per_page (int): Page size for non-featured lists.
             parent (QObject | None): Qt parent.
 
+        Returns:
+            None
+
         Raises:
             ValueError: If sources is empty.
         """
@@ -343,8 +348,6 @@ class BrowserController(QObject):
         self._nav_timer.setInterval(throttle_ms)
         self._nav_timer.timeout.connect(self._on_nav_timer)
         self._pending_page: int | None = None
-
-    # ----- properties -------------------------------------------------
 
     @Property(QObject, constant=True)
     def model(self) -> QObject:
@@ -643,8 +646,6 @@ class BrowserController(QObject):
         """
         return [{"id": s.id, "label": s.label} for s in self._sources.values()]
 
-    # ----- slots ------------------------------------------------------
-
     @Slot()
     def start(self) -> None:
         """
@@ -693,7 +694,7 @@ class BrowserController(QObject):
         """
         Function: BrowserController.setSort
         Description: Changes the sort order and reloads page 1. Featured is accepted
-            for mods only.
+            for mods only; selecting it stops a pending search so it cannot fire.
 
         Args:
             key (str): SORT_* key offered by the source for this section.
@@ -705,7 +706,7 @@ class BrowserController(QObject):
             return
         self._sort = key
         if key == SORT_FEATURED:
-            self._timer.stop()  # a pending search must not fire while Featured is active
+            self._timer.stop()
         self.queryChanged.emit()
         self._load_page(1)
 
@@ -905,8 +906,6 @@ class BrowserController(QObject):
         if not QDesktopServices.openUrl(QUrl(url)):
             _LOG.warning("Could not open profile URL %r", url)
 
-    # ----- internals --------------------------------------------------
-
     @property
     def _source(self) -> BrowseSource:
         """
@@ -965,6 +964,7 @@ class BrowserController(QObject):
         """
         Function: BrowserController._apply_search
         Description: Applies the debounced search text and reloads page 1.
+            Text too short to be sent is not shown as applied.
 
         Args:
             None
@@ -974,7 +974,7 @@ class BrowserController(QObject):
         """
         wanted = self._pending_search
         if len(wanted) < MIN_SEARCH_LENGTH:
-            wanted = ""  # too short to be sent; do not show it as applied
+            wanted = ""
         if wanted == self._search:
             return
         self._search = wanted
