@@ -373,7 +373,9 @@ def _default_info(mod_dir: Path) -> ModInfo:
 def read_mod_info(mod_dir: Path) -> ModInfo:
     """
     Function: read_mod_info
-    Description: Reads info.json of a mod folder. Never raises.
+    Description: Reads info.json of a mod folder. Never raises to the caller; damage is
+        reported through the returned info. Malformed category/gb/nexus/source values are kept
+        in extra so a later write does not lose them.
 
     Args:
         mod_dir (Path): The mod folder.
@@ -381,6 +383,9 @@ def read_mod_info(mod_dir: Path) -> ModInfo:
     Returns:
         ModInfo: Parsed info; defaults (valid=True) if the file is missing;
             valid=False with error set if it is damaged.
+
+    Raises:
+        None: Internal errors are caught and reported via ModInfo.valid.
     """
     info = _default_info(mod_dir)
     info_file = mod_dir / INFO_FILE_NAME
@@ -417,7 +422,6 @@ def read_mod_info(mod_dir: Path) -> ModInfo:
     info.source = resolve_source(data)
     info.source_stored = data.get("source") in _MOD_SOURCES
     info.extra = {k: v for k, v in data.items() if k not in _KNOWN_KEYS}
-    # Keep malformed category/gb values so a write does not lose them.
     if "category" in data and info.category is None:
         info.extra["category"] = data["category"]
     if "gb" in data and info.gb is None:
@@ -426,14 +430,15 @@ def read_mod_info(mod_dir: Path) -> ModInfo:
         logger.warning("Malformed nexus block in %s, ignored but kept", info_file)
         info.extra["nexus"] = data["nexus"]
     if "source" in data and not info.source_stored:
-        info.extra["source"] = data["source"]  # unknown value: keep unchanged
+        info.extra["source"] = data["source"]
     return info
 
 
 def _to_dict(info: ModInfo) -> dict[str, Any]:
     """
     Function: _to_dict
-    Description: Serializes a ModInfo into the info.json structure.
+    Description: Serializes a ModInfo into the info.json structure. Parsed source and nexus
+        blocks are set after the extra keys, so they win over stale extra copies.
 
     Args:
         info (ModInfo): The info to serialize.
@@ -450,7 +455,6 @@ def _to_dict(info: ModInfo) -> dict[str, Any]:
     }
     data.update(info.extra)
     if info.source_stored:
-        # Set after the extra keys so a stale unknown value cannot override it.
         data["source"] = info.source
     if info.category is not None:
         cat = info.category
@@ -473,7 +477,6 @@ def _to_dict(info: ModInfo) -> dict[str, Any]:
             "installed_at": gb.installed_at,
         }
     if info.nexus is not None:
-        # Same rule as for source: the parsed block wins over a stale extra copy.
         nx = info.nexus
         data["nexus"] = {
             "game_domain": nx.game_domain,

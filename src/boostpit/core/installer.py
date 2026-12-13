@@ -4,6 +4,8 @@ Archives are extracted into ``<mods>/.boostpit-staging/<uuid>/content``, the
 info.json is written there and the result is moved into place with
 ``os.replace``. Every error removes the staging folder again. All deletions are
 confined to the staging folder (checked with ``resolve()`` and ``is_relative_to``).
+``MTIME_TOLERANCE_S`` is the timestamp granularity of FAT file systems; entries this
+close to ``older_than`` are kept.
 """
 
 from __future__ import annotations
@@ -40,7 +42,6 @@ logger = logging.getLogger(__name__)
 
 STAGING_DIR_NAME: Final = ".boostpit-staging"
 LEGACY_STAGING_DIR_NAMES: Final = (".crosspatch-staging",)
-# Timestamp granularity of FAT file systems; entries this close to older_than are kept.
 MTIME_TOLERANCE_S: Final = 2.0
 MAX_FOLDER_NAME = 80
 
@@ -268,7 +269,8 @@ def _info_from_archive(content: Path, fallback_name: str) -> ModInfo:
     Function: _info_from_archive
     Description: Builds the info for a manually imported archive. Display fields of
         an info.json shipped in the archive are kept (mod_page only if it is a
-        GameBanana URL; a manual category is kept deliberately because it is
+        GameBanana URL, because it is untrusted and an archive could otherwise pose as another
+        item; a manual category is kept deliberately because it is
         user-level data without effect on installation), everything else is dropped.
 
     Args:
@@ -291,7 +293,6 @@ def _info_from_archive(content: Path, fallback_name: str) -> ModInfo:
     if has_file:
         info.version = shipped.version
         info.author = shipped.author
-        # Untrusted: only GameBanana URLs, otherwise an archive could pose as another item.
         info.mod_page = shipped.mod_page if _GB_URL_RE.match(shipped.mod_page) else ""
         if shipped.category is not None and shipped.category.source == "manual":
             info.category = shipped.category

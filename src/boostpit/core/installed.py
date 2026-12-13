@@ -266,7 +266,8 @@ def detect_conflicts(
         enabled (Mapping[str, bool]): Enabled state per mod folder (including pending changes).
 
     Returns:
-        ConflictState: Badges per mod folder.
+        ConflictState: Badges per mod folder. Empty if no pak mod is enabled, so the parser
+            module is not imported (start path, 16.9).
     """
     active = [
         info
@@ -274,7 +275,6 @@ def detect_conflicts(
         if info.valid and info.mod_type == "pak" and enabled.get(info.folder_name, False)
     ]
     if not active:
-        # No enabled pak mod: the parser module is not needed (start path, 16.9).
         return ConflictState()
     from boostpit.core import pak_inspector
 
@@ -320,7 +320,8 @@ def delete_mod_folder(mods_root: Path, name: str) -> None:
     """
     Function: delete_mod_folder
     Description: Deletes one mod folder from the mods folder. Symlinks and junctions are unlinked
-        and never followed; the folder must be a direct child of the mods folder.
+        and never followed (only the link is removed, never its content); the folder must be a
+        direct child of the mods folder.
 
     Args:
         mods_root (Path): The mods folder.
@@ -343,7 +344,6 @@ def delete_mod_folder(mods_root: Path, name: str) -> None:
     if stat.S_ISLNK(st.st_mode) or getattr(st, "st_file_attributes", 0) & getattr(
         stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400
     ):
-        # Symlink or Windows junction: remove the link only, never its content.
         try:
             os.unlink(target)  # noqa: PTH108
         except OSError:

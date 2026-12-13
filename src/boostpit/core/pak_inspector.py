@@ -1,4 +1,7 @@
-"""Locates and runs the external BoostPitParser and evaluates its v2 report (ADR-029)."""
+"""Locates and runs the external BoostPitParser and evaluates its v2 report (ADR-029).
+
+``GC_HEAP_LIMIT`` is passed as DOTNET_GCHeapHardLimit, which is parsed as hex (1 GiB).
+"""
 
 from __future__ import annotations
 
@@ -29,7 +32,7 @@ SCHEMA_VERSION = 2
 MAX_STDOUT_BYTES = 64 * 1024 * 1024
 MAX_STDERR_BYTES = 64 * 1024
 DEFAULT_TIMEOUT_S = 120.0
-GC_HEAP_LIMIT = "0x40000000"  # DOTNET_GCHeapHardLimit is parsed as hex: 1 GiB
+GC_HEAP_LIMIT = "0x40000000"
 REASON_TOO_OLD = "parser too old"
 _STATUSES = frozenset(
     {"ok", "empty", "encrypted", "unsupported_compression", "iostore_incomplete", "error"}
