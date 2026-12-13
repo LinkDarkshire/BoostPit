@@ -40,6 +40,9 @@ class ThemeBridge(QObject):
             tokens (DesignTokens): Tokens to expose.
             reduced_motion (bool | None): Override; None reads BOOSTPIT_REDUCED_MOTION.
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._tokens = tokens
