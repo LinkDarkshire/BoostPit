@@ -1,4 +1,10 @@
-"""AppBridge: shell state of the QML window (tabs, status, profiles, apply/launch)."""
+"""
+AppBridge: shell state of the QML window (tabs, status, profiles, apply/launch).
+
+ALLOWED_EXTERNAL_HOSTS lists the hosts the app may open in the system browser (exact match or
+subdomain). The product identity properties are constant (docs/ARCHITEKTUR.md section 15.3);
+QML never hard-codes them.
+"""
 
 from __future__ import annotations
 
@@ -36,7 +42,6 @@ from boostpit.ui.images.preview_provider import preview_url
 _LOG = logging.getLogger(__name__)
 
 TAB_COUNT: Final = 3
-# Hosts the app may open in the system browser (exact match or subdomain).
 ALLOWED_EXTERNAL_HOSTS: Final[tuple[str, ...]] = ("github.com", "gamebanana.com", "nexusmods.com")
 MAX_STATUS_CHARS: Final = 300
 MAX_PROFILES: Final = 200
@@ -97,8 +102,6 @@ def is_allowed_external_url(url: str) -> bool:
     if not is_https_url(url):
         return False
     parts = urlsplit(url)
-    # Parser differences are a classic bypass: refuse backslashes and percent escapes in the
-    # authority and require that Qt's strict parser agrees with urllib on the host.
     if "\\" in parts.netloc or "%" in parts.netloc:
         return False
     qurl = QUrl(url, QUrl.ParsingMode.StrictMode)
@@ -185,6 +188,9 @@ class AppBridge(QObject):
             dialogs (DialogsBridge | None): Used to report launch errors.
             launch_game (Callable[[], None] | None): Starts the game; may raise LaunchError.
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._dialogs = dialogs
@@ -205,9 +211,6 @@ class AppBridge(QObject):
         self._perf: ResolvedProfile = resolve({}, steam_deck=False)
         self._perf_map: dict[str, Any] = to_qml_map(self._perf)
 
-    # ----- properties -------------------------------------------------
-
-    # Constant product identity (docs/ARCHITEKTUR.md section 15.3); QML never hard-codes it.
     appName = _constant_text(APP_NAME)  # noqa: N815
     appSubtitle = _constant_text(APP_SUBTITLE)  # noqa: N815
     appVersion = _constant_text(APP_VERSION)  # noqa: N815
@@ -355,8 +358,6 @@ class AppBridge(QObject):
             ResolvedProfile: The current profile.
         """
         return self._perf
-
-    # ----- slots ------------------------------------------------------
 
     @Slot(int)
     def setCurrentTab(self, index: int) -> None:  # noqa: N802
@@ -520,8 +521,6 @@ class AppBridge(QObject):
             return ""
         return preview_url(PreviewSource("remote", remote_url, ""))
 
-    # ----- Python API -------------------------------------------------
-
     def bind_handlers(
         self,
         apply: Callable[[], None] | None = None,
@@ -625,8 +624,9 @@ class AppBridge(QObject):
     def setProfileSwitch(self, key: str, value: Any) -> None:  # noqa: N802
         """
         Function: AppBridge.setProfileSwitch
-        Description: Changes one profile switch (the profile becomes custom if it then differs
-            from every preset), saves it and applies it live (FA-87, FA-89).
+        Description: Changes one profile switch (QML numbers arrive as double and are narrowed to
+            int when integral; the profile becomes custom if it then differs from every preset),
+            saves it and applies it live (FA-87, FA-89).
 
         Args:
             key (str): Switch name in snake_case, for example "animations".
@@ -638,7 +638,7 @@ class AppBridge(QObject):
         if self._perf_cfg is None:
             return
         if isinstance(value, float) and value.is_integer():
-            value = int(value)  # QML numbers arrive as double
+            value = int(value)
         try:
             profile = set_switch(self._perf_cfg, key, value, steam_deck=self._perf_deck)
         except ValueError:
