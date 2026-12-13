@@ -55,7 +55,7 @@ boostpit = ["qml/dev/*"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
-extend-exclude = [".venv-check", "docs", "tools", "kanban", "build", "dist"]
+extend-exclude = [".venv-check", "docs", "tools", "kanban", "build", "dist", "parked", ".worktrees", ".claude"]
 
 [tool.ruff.format]
 # Code migrated 1:1 from v1.1.5 (T-001) is not reformatted; the list shrinks as tasks touch files.
@@ -108,6 +108,7 @@ ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]
 addopts = "-q --strict-markers --cov=boostpit --cov-report=term-missing --cov-fail-under=80"
 qt_api = "pyside6"
 markers = [
