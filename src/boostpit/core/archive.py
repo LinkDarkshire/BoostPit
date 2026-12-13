@@ -23,9 +23,7 @@ import zipfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Literal
-
-from py7zr.io import Py7zIO, WriterFactory
+from typing import Any, Literal
 
 from boostpit.errors import (
     ArchiveError,
@@ -382,6 +380,31 @@ def _list_zip(archive: Path) -> list[_Entry]:
         raise ArchiveError(f"Cannot read zip archive {archive.name}: {exc}") from exc
 
 
+_PY7ZR_MISSING = "7z support is not available (the py7zr package is missing)."
+
+
+def _import_py7zr() -> Any:
+    """
+    Function: _import_py7zr
+    Description: Imports py7zr on first use (it is kept out of the start path) and turns a
+        missing package into an ArchiveError.
+
+    Args:
+        None
+
+    Returns:
+        Any: The py7zr module.
+
+    Raises:
+        ArchiveError: If py7zr cannot be imported.
+    """
+    try:
+        import py7zr
+    except ImportError as exc:
+        raise ArchiveError(_PY7ZR_MISSING) from exc
+    return py7zr
+
+
 def _list_7z(archive: Path) -> list[_Entry]:
     """
     Function: _list_7z
@@ -396,8 +419,7 @@ def _list_7z(archive: Path) -> list[_Entry]:
     Raises:
         ArchiveError: If the file is not a readable 7z archive.
     """
-    import py7zr
-
+    py7zr = _import_py7zr()
     try:
         with py7zr.SevenZipFile(archive, "r") as sz:
             entries = []
@@ -564,202 +586,6 @@ def _extract_zip(
         raise ArchiveError(f"Cannot extract zip archive {archive.name}: {exc}") from exc
 
 
-class _SizeLimitedFile(Py7zIO):
-    """
-    Class: _SizeLimitedFile
-    Description: Output stream for one 7z member that counts the bytes really
-        written, enforces the global size limit and honours cancellation.
-
-    Attributes:
-        counter (list[int]): Shared one-element list holding the total bytes written.
-    """
-
-    def __init__(
-        self, handle: BinaryIO, counter: list[int], cancel: threading.Event | None
-    ) -> None:
-        """
-        Function: _SizeLimitedFile.__init__
-        Description: Wraps an already opened destination file.
-
-        Args:
-            handle (BinaryIO): Open destination file (binary, write).
-            counter (list[int]): Shared total byte counter (one element).
-            cancel (threading.Event | None): Cancel event or None.
-
-        Returns:
-            None
-        """
-        self._handle = handle
-        self.counter = counter
-        self._cancel = cancel
-        self._size = 0
-
-    def write(self, s: bytes | bytearray) -> int:
-        """
-        Function: _SizeLimitedFile.write
-        Description: Writes a block after checking cancellation and the size limit.
-
-        Args:
-            s (bytes | bytearray): Data to write.
-
-        Returns:
-            int: Number of bytes written.
-
-        Raises:
-            DownloadCancelled: If cancellation was requested.
-            UnsafeArchiveError: If the total size limit is exceeded.
-        """
-        _check_cancel(self._cancel)
-        self.counter[0] += len(s)
-        if self.counter[0] > MAX_TOTAL_UNCOMPRESSED:
-            raise UnsafeArchiveError("Archive unpacks to more than the allowed size")
-        self._size += len(s)
-        return self._handle.write(s)
-
-    def read(self, size: int | None = None) -> bytes:
-        """
-        Function: _SizeLimitedFile.read
-        Description: Reading back is not supported; returns no data.
-
-        Args:
-            size (int | None): Ignored.
-
-        Returns:
-            bytes: Always empty.
-        """
-        return b""
-
-    def seek(self, offset: int, whence: int = 0) -> int:
-        """
-        Function: _SizeLimitedFile.seek
-        Description: Ignored; the stream is write-only and sequential.
-
-        Args:
-            offset (int): Ignored.
-            whence (int): Ignored. Defaults to 0.
-
-        Returns:
-            int: Always 0.
-        """
-        return 0
-
-    def flush(self) -> None:
-        """
-        Function: _SizeLimitedFile.flush
-        Description: Flushes the underlying file.
-
-        Args:
-            None
-
-        Returns:
-            None
-        """
-        self._handle.flush()
-
-    def size(self) -> int:
-        """
-        Function: _SizeLimitedFile.size
-        Description: Returns the number of bytes written to this member so far.
-
-        Args:
-            None
-
-        Returns:
-            int: Bytes written.
-        """
-        return self._size
-
-    def close(self) -> None:
-        """
-        Function: _SizeLimitedFile.close
-        Description: Closes the underlying file.
-
-        Args:
-            None
-
-        Returns:
-            None
-        """
-        self._handle.close()
-
-
-class _SafeWriterFactory(WriterFactory):
-    """
-    Class: _SafeWriterFactory
-    Description: py7zr writer factory that creates every output file itself, so
-        the destination path is validated and size/cancel checks run in our code.
-
-    Attributes:
-        dest_root (Path): Resolved destination directory.
-    """
-
-    def __init__(
-        self,
-        dest_root: Path,
-        progress: Callable[[str], None] | None,
-        cancel: threading.Event | None,
-    ) -> None:
-        """
-        Function: _SafeWriterFactory.__init__
-        Description: Stores the destination and callbacks.
-
-        Args:
-            dest_root (Path): Resolved destination directory.
-            progress (Callable[[str], None] | None): Progress callback or None.
-            cancel (threading.Event | None): Cancel event or None.
-
-        Returns:
-            None
-        """
-        self.dest_root = dest_root
-        self._progress = progress
-        self._cancel = cancel
-        self._counter = [0]
-        self._files: list[_SizeLimitedFile] = []
-
-    def create(self, filename: str) -> Py7zIO:
-        """
-        Function: _SafeWriterFactory.create
-        Description: Opens the output file for one member after path validation.
-
-        Args:
-            filename (str): Output path computed by py7zr.
-
-        Returns:
-            Py7zIO: Writable stream for the member.
-
-        Raises:
-            UnsafeArchiveError: If the path leaves the destination directory.
-            DownloadCancelled: If cancellation was requested.
-        """
-        _check_cancel(self._cancel)
-        path = Path(filename)
-        resolved = path.resolve()
-        if self.dest_root not in resolved.parents:
-            raise UnsafeArchiveError(f"Archive member escapes destination: {filename!r}")
-        if self._progress is not None:
-            self._progress(resolved.relative_to(self.dest_root).as_posix())
-        path.parent.mkdir(parents=True, exist_ok=True)
-        writer = _SizeLimitedFile(path.open("wb"), self._counter, self._cancel)
-        self._files.append(writer)
-        return writer
-
-    def close_all(self) -> None:
-        """
-        Function: _SafeWriterFactory.close_all
-        Description: Closes every output file that is still open (error paths).
-
-        Args:
-            None
-
-        Returns:
-            None
-        """
-        for writer in self._files:
-            writer.close()
-        self._files.clear()
-
-
 def _extract_7z(
     archive: Path,
     dest: Path,
@@ -786,10 +612,14 @@ def _extract_7z(
         DownloadCancelled: If cancellation was requested.
         ArchiveError: On read/write errors or encrypted archives.
     """
-    import py7zr
+    py7zr = _import_py7zr()
+    try:
+        from boostpit.core.archive_7z import SafeWriterFactory
+    except ImportError as exc:
+        raise ArchiveError(_PY7ZR_MISSING) from exc
 
     dest_root = dest.resolve()
-    factory = _SafeWriterFactory(dest_root, progress, cancel)
+    factory = SafeWriterFactory(dest_root, progress, cancel)
     try:
         with py7zr.SevenZipFile(archive, "r") as sz:
             for item in sz.files:

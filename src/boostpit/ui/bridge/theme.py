@@ -19,9 +19,11 @@ class ThemeBridge(QObject):
 
     Attributes:
         compactChanged (Signal): Emitted when the compact flag changes.
+        reducedMotionChanged (Signal): Emitted when reduced motion is switched live.
     """
 
     compactChanged = Signal()  # noqa: N815
+    reducedMotionChanged = Signal()  # noqa: N815
 
     def __init__(
         self,
@@ -38,6 +40,9 @@ class ThemeBridge(QObject):
             tokens (DesignTokens): Tokens to expose.
             reduced_motion (bool | None): Override; None reads BOOSTPIT_REDUCED_MOTION.
             parent (QObject | None): Qt parent.
+
+        Returns:
+            None
         """
         super().__init__(parent)
         self._tokens = tokens
@@ -47,6 +52,7 @@ class ThemeBridge(QObject):
         self._maps: dict[str, dict[str, Any]] = maps
         if reduced_motion is None:
             reduced_motion = os.environ.get("BOOSTPIT_REDUCED_MOTION") == "1"
+        self._env_reduced = reduced_motion
         self._reduced = reduced_motion
         self._compact = False
 
@@ -92,19 +98,37 @@ class ThemeBridge(QObject):
         """
         return self._maps["typeStyles"]
 
-    @Property(bool, constant=True)
-    def reducedMotion(self) -> bool:  # noqa: N802
+    def _get_reduced(self) -> bool:
         """
-        Function: ThemeBridge.reducedMotion
-        Description: Whether animations must be disabled.
+        Function: ThemeBridge._get_reduced
+        Description: Getter of reducedMotion.
 
         Args:
             None
 
         Returns:
-            bool: True if reduced motion is requested.
+            bool: True if animations must be disabled.
         """
         return self._reduced
+
+    reducedMotion = Property(bool, _get_reduced, notify=reducedMotionChanged)  # noqa: N815
+
+    def set_reduced_motion(self, profile_reduced: bool) -> None:
+        """
+        Function: ThemeBridge.set_reduced_motion
+        Description: Applies profile switch S1 live. The environment override
+            BOOSTPIT_REDUCED_MOTION=1 (or the constructor argument) always wins.
+
+        Args:
+            profile_reduced (bool): True if the profile asks for reduced animations.
+
+        Returns:
+            None
+        """
+        value = self._env_reduced or profile_reduced
+        if value != self._reduced:
+            self._reduced = value
+            self.reducedMotionChanged.emit()
 
     def _get_compact(self) -> bool:
         """

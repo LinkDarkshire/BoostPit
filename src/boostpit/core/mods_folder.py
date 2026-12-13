@@ -7,11 +7,13 @@ import os
 import re
 import stat
 import sys
+import unicodedata
 from collections.abc import Callable, Mapping
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Final
 
 from boostpit.core.game import GameTargets, game_targets
+from boostpit.core.text import is_dangerous_char
 from boostpit.errors import BoostPitError
 
 _LOG = logging.getLogger(__name__)
@@ -71,6 +73,15 @@ _OCTAL_ESCAPE: Final = re.compile(rb"\\([0-7]{3})")
 # Folder-name rules for a new mod folder (portable: the strictest platform wins).
 _MAX_NAME_BYTES: Final = 255
 _NAME_FORBIDDEN_CHARS: Final = frozenset('<>:"/\\|?*')
+# Invisible or blank-looking characters outside the Unicode categories Cc/Cf/Zl/Zp: combining
+# grapheme joiner, Hangul fillers, Braille blank, Khmer inherent vowels, Mongolian and
+# variation selectors. They would make two folders look identical.
+_NAME_INVISIBLE_CHARS: Final = frozenset(
+    "\u034f\u115f\u1160\u3164\uffa0\u2800\u17b4\u17b5"
+    + "".join(chr(c) for c in range(0x180B, 0x180E))
+    + "".join(chr(c) for c in range(0xFE00, 0xFE10))
+    + "".join(chr(c) for c in range(0xE0100, 0xE01F0))
+)
 _WINDOWS_RESERVED: Final = frozenset(
     {"con", "prn", "aux", "nul", "conin$", "conout$"}
     | {f"com{c}" for c in "0123456789\u00b9\u00b2\u00b3"}
@@ -616,19 +627,22 @@ def check_new_folder_name(name: str) -> str:
     Description: Validates the name of a folder that is about to be created inside a chosen
         parent folder (at most 255 UTF-8 bytes). Only a single path component is accepted: no
         separators, no "." or "..", no control or Windows-forbidden characters, no trailing
-        dot or space and no reserved Windows device names (also with an extension). The rules
-        are the same on every platform so a folder made on Linux stays usable on Windows.
+        dot or space and no reserved Windows device names (also with an extension). Invisible
+        characters (Unicode categories Cc, Cf, Zl and Zp, for example U+202E, U+200B, U+0085 or
+        U+2028, plus a fixed list such as U+034F, U+3164 and U+2800) are
+        refused and the name is normalized to NFC. The rules are the same on every platform so
+        a folder made on Linux stays usable on Windows.
 
     Args:
         name (str): The name typed by the user.
 
     Returns:
-        str: The name without surrounding whitespace.
+        str: The name without surrounding whitespace, in NFC.
 
     Raises:
         ModsFolderError: With CODE_NAME if the name cannot be used.
     """
-    stripped = name.strip()
+    stripped = unicodedata.normalize("NFC", name.strip())
     problem: str | None = None
     if not stripped or len(stripped.encode("utf-8", "replace")) > _MAX_NAME_BYTES:
         problem = "empty or too long (UTF-8 bytes)"
@@ -636,6 +650,8 @@ def check_new_folder_name(name: str) -> str:
         problem = "relative component"
     elif any(c in _NAME_FORBIDDEN_CHARS or ord(c) < 0x20 or ord(c) == 0x7F for c in stripped):
         problem = "forbidden character"
+    elif any(c in _NAME_INVISIBLE_CHARS or is_dangerous_char(c) for c in stripped):
+        problem = "invisible character"
     elif stripped.endswith("."):
         problem = "trailing dot"
     elif stripped.split(".", 1)[0].rstrip().lower() in _WINDOWS_RESERVED:

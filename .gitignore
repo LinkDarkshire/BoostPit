@@ -213,3 +213,12 @@ tools/BoostPitParser/obj/
 
 # Local test data (credentials, sample mods) - never commit
 /testdaten/
+
+# Local-only: agent-team workflow (pipeline, requirements, lessons, parked work-in-progress)
+/LESSONS.md
+/requirements/
+/parked/
+.worktrees/
+kanban/*.lock
+kanban/*.tmp
+/assets/

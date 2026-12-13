@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QApplication
 
 from boostpit.config import save_config
 from boostpit.constants import APP_ID, APP_NAME
+from boostpit.core.perf_profile import MIB, is_steam_deck
 from boostpit.errors import UiLoadError
 from boostpit.gamebanana.api import GameBananaApi
 from boostpit.gamebanana.client import GameBananaClient
@@ -36,9 +37,15 @@ from boostpit.ui.bridge.app import AppBridge
 from boostpit.ui.bridge.browser import BrowserController
 from boostpit.ui.bridge.dialogs import DialogsBridge
 from boostpit.ui.bridge.installed import Deployer, InstalledController
+from boostpit.ui.bridge.settings import SettingsController
 from boostpit.ui.bridge.theme import ThemeBridge
 from boostpit.ui.first_run import FirstRunController
-from boostpit.ui.images.icon_provider import IconProvider, LogoProvider, logo_dir
+from boostpit.ui.images.icon_provider import (
+    MAX_ICON_CACHE_BYTES,
+    IconProvider,
+    LogoProvider,
+    logo_dir,
+)
 from boostpit.ui.images.preview_provider import PreviewProvider, PreviewStore
 from boostpit.ui.style.fonts import load_fonts
 from boostpit.ui.ui_ready import attach_measurement
@@ -186,6 +193,7 @@ def _register_types() -> None:
         ("Previews", PreviewStore),
         ("Installed", InstalledController),
         ("FirstRun", FirstRunController),
+        ("Settings", SettingsController),
     ):
         qmlRegisterSingletonType(cls, MODULE_URI, 1, 0, name, _singleton_for(name))  # type: ignore[call-overload]
     _REGISTERED = True
@@ -337,6 +345,50 @@ def shutdown_engine(engine: QQmlApplicationEngine) -> None:
     # Otherwise refs (providers, bridges) are released when this function returns.
 
 
+def _bind_performance(
+    app_bridge: AppBridge, theme: ThemeBridge, store: PreviewStore, ctx: UiContext
+) -> None:
+    """
+    Function: _bind_performance
+    Description: Resolves the performance profile and connects its consumers so that a
+        profile change takes effect without restart (FA-89): image budget (S3, minus the icon
+        cache), loader threads (S5) and reduced motion (S1). The QML bindings (cacheBuffer,
+        effects) read App.Profile themselves.
+
+    Args:
+        app_bridge (AppBridge): Holds the profile and emits profileChanged.
+        theme (ThemeBridge): Receives reduced motion.
+        store (PreviewStore): Receives budget and thread limit.
+        ctx (UiContext): Provides the configuration and its path.
+
+    Returns:
+        None
+    """
+
+    def apply() -> None:
+        """
+        Function: _bind_performance.apply
+        Description: Pushes the current profile into the consumers.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        settings = app_bridge.performance.settings
+        store.set_budget(max(0, settings.image_cache_mb * MIB - MAX_ICON_CACHE_BYTES))
+        store.set_workers(settings.parallel_tasks)
+        theme.set_reduced_motion(settings.animations == "reduced")
+
+    app_bridge.profileChanged.connect(apply)
+    app_bridge.attach_performance(
+        ctx.config,
+        lambda: save_config(ctx.paths.config_file, ctx.config),
+        steam_deck=is_steam_deck(),
+    )
+
+
 def create_engine(
     app: QApplication | QGuiApplication,
     ctx: UiContext,
@@ -386,7 +438,12 @@ def create_engine(
         app_bridge.set_profiles(names, active)
     api = GameBananaApi(ctx.client)
     owns_browser = ctx.browser is None
-    browser = ctx.browser or BrowserController([GameBananaSource(api)], pool=ctx.pool)
+    browser = ctx.browser or BrowserController(
+        [GameBananaSource(api)],
+        # FA-33: sensitive entries are shown unless the user chose to hide them.
+        lambda: ctx.config.get("hide_sensitive_content") is not True,
+        pool=ctx.pool,
+    )
 
     _register_types()
     engine = QQmlApplicationEngine()
@@ -409,8 +466,27 @@ def create_engine(
         return Path(value) if value else None
 
     preview_store = PreviewStore(ctx.client, mods_dir, api=api)
+    _bind_performance(app_bridge, theme, preview_store, ctx)
+    installed_holder: list[InstalledController] = []
+
+    def mods_folder_changed() -> None:
+        """
+        Function: create_engine.mods_folder_changed
+        Description: Called after a different mod folder was saved: drops the local preview
+            cache and, for a change made in Settings, rescans the installed mods.
+
+        Args:
+            None
+
+        Returns:
+            None
+        """
+        preview_store.clear_local()
+        if installed_holder and first_run.in_settings_run():
+            installed_holder[0].refresh()
+
     first_run = FirstRunController(
-        ctx.paths, ctx.config, pool=ctx.pool, on_mods_folder_changed=preview_store.clear_local
+        ctx.paths, ctx.config, pool=ctx.pool, on_mods_folder_changed=mods_folder_changed
     )
     installed_ctl = InstalledController(
         ctx.config,
@@ -422,6 +498,15 @@ def create_engine(
         pool=ctx.pool,
         deployer=ctx.deployer,
     )
+    installed_holder.append(installed_ctl)
+    settings_ctl = SettingsController(
+        ctx.config,
+        ctx.paths,
+        app_bridge,
+        first_run,
+        save=lambda: save_config(ctx.paths.config_file, ctx.config),
+    )
+    browser.bind_sensitive_setting(settings_ctl.sensitiveVisibilityChanged)
     _INSTANCES[pointer] = {
         "Theme": theme,
         "App": app_bridge,
@@ -430,6 +515,7 @@ def create_engine(
         "Previews": preview_store,
         "FirstRun": first_run,
         "Installed": installed_ctl,
+        "Settings": settings_ctl,
     }
     _block_engine_network()
     engine.addImportPath(str(root))
@@ -457,6 +543,7 @@ def create_engine(
     engine.cp_app = app_bridge  # type: ignore[attr-defined]
     engine.cp_dialogs = dialogs  # type: ignore[attr-defined]
     engine.cp_installed = installed_ctl  # type: ignore[attr-defined]
+    engine.cp_settings = settings_ctl  # type: ignore[attr-defined]
     engine.destroyed.connect(partial(_INSTANCES.pop, pointer, None))
     engine.cp_pool = ctx.pool  # type: ignore[attr-defined]
 

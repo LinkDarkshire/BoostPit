@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 import types
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
@@ -270,19 +270,24 @@ def cleanup_job(config: dict[str, Any], started_at: float) -> bool:
     return True
 
 
-def update_job() -> ReleaseInfo | None:
+def update_job(config: Mapping[str, Any]) -> ReleaseInfo | None:
     """
     Function: update_job
-    Description: Worker job: asks for a newer application release. Never raises.
+    Description: Worker job: asks for a newer application release unless updates are
+        disabled. The updater module is imported here, in the worker, so that it stays
+        out of the start path (ARCHITEKTUR 16.9). Never raises.
 
     Args:
-        None
+        config (Mapping[str, Any]): Application configuration (read for check_app_updates).
 
     Returns:
-        ReleaseInfo | None: The newer release or None.
+        ReleaseInfo | None: The newer release or None (also when updates are disabled).
     """
-    from boostpit.updater.app_update import check_latest_release
+    from boostpit.updater.app_update import check_latest_release, updates_enabled
 
+    if not updates_enabled(config):
+        _LOG.info("Update check is disabled")
+        return None
     return check_latest_release()
 
 
@@ -484,7 +489,6 @@ class Session(QObject):
         """
         from boostpit.platform.url_handler import register_url_handler
         from boostpit.ui.workers import run_in_background
-        from boostpit.updater.app_update import updates_enabled
 
         pool = self._ctx.pool
         paths = self._ctx.paths
@@ -498,12 +502,9 @@ class Session(QObject):
             on_result=self._on_parser_missing,
             on_error=self._on_job_error,
         )
-        if updates_enabled(config):
-            run_in_background(
-                update_job, pool=pool, on_result=self._on_update, on_error=self._on_job_error
-            )
-        else:
-            _LOG.info("Update check is disabled")
+        run_in_background(
+            update_job, config, pool=pool, on_result=self._on_update, on_error=self._on_job_error
+        )
         if url:
             QTimer.singleShot(0, self, lambda: self.handle_url(url))
 

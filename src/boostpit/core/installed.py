@@ -13,12 +13,14 @@ import stat
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
-from boostpit.core import pak_inspector
 from boostpit.core.game_cleanup import is_plain_name
 from boostpit.core.modinfo import ModInfo, read_mod_info
 from boostpit.errors import InstallError
+
+if TYPE_CHECKING:
+    from boostpit.core import pak_inspector
 
 _LOG = logging.getLogger(__name__)
 
@@ -266,13 +268,20 @@ def detect_conflicts(
     Returns:
         ConflictState: Badges per mod folder.
     """
-    reports: dict[str, pak_inspector.ParseReport | None] = {}
-    for info in infos:
-        if not info.valid or info.mod_type != "pak" or not enabled.get(info.folder_name, False):
-            continue
-        reports[info.folder_name] = pak_inspector.pak_data_to_report(info.extra.get("pak_data"))
-    if not reports:
+    active = [
+        info
+        for info in infos
+        if info.valid and info.mod_type == "pak" and enabled.get(info.folder_name, False)
+    ]
+    if not active:
+        # No enabled pak mod: the parser module is not needed (start path, 16.9).
         return ConflictState()
+    from boostpit.core import pak_inspector
+
+    reports: dict[str, pak_inspector.ParseReport | None] = {
+        info.folder_name: pak_inspector.pak_data_to_report(info.extra.get("pak_data"))
+        for info in active
+    }
     result = pak_inspector.check_conflicts(reports)
     overlaps: dict[str, set[str]] = {}
     for mods in result.conflicts.values():

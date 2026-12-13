@@ -104,6 +104,7 @@ def _to_item(item: GBItemSummary) -> BrowseItem:
         thumbnail_url=_safe_thumbnail(item),
         category_name=cat.name if cat else "",
         profile_url=item.profile_url if is_allowed_profile_url(item.profile_url) else "",
+        content_ratings=item.content_ratings,
     )
 
 

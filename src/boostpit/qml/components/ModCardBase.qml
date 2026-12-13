@@ -20,6 +20,11 @@ Control {
     // OFF state dims the preview with a 45 % bgBase layer.
     property bool dimPreview: !root.active
     property bool selected: false
+    // Hides the preview behind an opaque warning panel (sensitive content, FA-33).
+    property bool concealPreview: false
+    // Emitted when the user asks to uncover a concealed preview (click or "Show" button).
+    signal revealRequested
+
     // Force hover and focus ring for galleries and tests.
     property bool forceHover: false
     property bool forceFocus: false
@@ -39,6 +44,11 @@ Control {
     implicitWidth: Theme.metrics.cardMinW
     implicitHeight: Theme.metrics.cardH
     padding: 0
+    // Pooled delegates give their preview image back; reused ones request it again (T-112).
+    GridView.onPooled: root.preview.pool()
+    GridView.onReused: root.preview.reuse()
+    ListView.onPooled: root.preview.pool()
+    ListView.onReused: root.preview.reuse()
     hoverEnabled: true
     focusPolicy: Qt.StrongFocus
     scale: root.isHover && !Theme.reducedMotion ? 1.02 : 1
@@ -96,6 +106,53 @@ Control {
             NumberAnimation {
                 duration: Theme.metrics.fastMs
             }
+        }
+    }
+
+    // Opaque cover for sensitive previews: the content is not recognisable.
+    Rectangle {
+        objectName: "previewConceal"
+        x: preview.x
+        y: preview.y
+        width: preview.width
+        height: preview.height
+        visible: root.concealPreview
+        color: Theme.colors.bgCard
+
+        Column {
+            anchors.centerIn: parent
+            spacing: Theme.metrics.spaceS
+
+            CpIcon {
+                anchors.horizontalCenter: parent.horizontalCenter
+                name: "warning"
+                size: 24
+                tone: "secondary"
+            }
+
+            CpText {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTr("Sensitive content")
+                typeStyle: "small"
+                color: Theme.colors.textSecondary
+            }
+
+            CpButton {
+                objectName: "revealButton"
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: qsTr("Show")
+                variant: "accentOutline"
+                Accessible.name: qsTr("Show preview of %1").arg(root.title)
+                onClicked: root.revealRequested()
+            }
+        }
+
+        MouseArea {
+            objectName: "concealArea"
+            anchors.fill: parent
+            z: -1
+            cursorShape: Qt.PointingHandCursor
+            onClicked: root.revealRequested()
         }
     }
 

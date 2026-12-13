@@ -19,10 +19,14 @@ Item {
     readonly property alias status: image.status
     // Source URL that was handed to the Previews store (for release on change/destruction).
     property string requested: ""
+    // True while the delegate sits in the reuse pool: no image is held or requested.
+    property bool isPooled: false
 
     // Asks the Previews store for the image; image://preview URLs resolve when the store has
     // the decoded image (ready signal), other URLs are used as they are.
     function refresh(): void {
+        if (root.isPooled)
+            return;
         // Only image://preview/ sources are loaded; file:, http(s): and everything else
         // would bypass the provider checks and shows the placeholder instead.
         const raw = root.source.toString();
@@ -33,6 +37,22 @@ Item {
             Previews.release(root.requested);
         root.requested = src;
         image.source = src === "" ? "" : Previews.request(src, Math.round(root.width * Screen.devicePixelRatio), Math.round(root.height * Screen.devicePixelRatio));
+    }
+
+    // The delegate was put into the reuse pool (GridView/ListView.onPooled): give the image back
+    // to the store (cancels a running job) and drop the texture reference.
+    function pool(): void {
+        if (root.requested !== "")
+            Previews.release(root.requested);
+        root.requested = "";
+        image.source = "";
+        root.isPooled = true;
+    }
+
+    // The delegate leaves the pool (onReused) with its new data: request the image again.
+    function reuse(): void {
+        root.isPooled = false;
+        root.refresh();
     }
 
     onSourceChanged: root.refresh()
